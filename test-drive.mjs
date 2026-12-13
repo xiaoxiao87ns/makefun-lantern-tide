@@ -66,12 +66,12 @@ console.log('== full day, autopilot (classic twig rod) ==');
   check('caught fish today', s.caughtTotal >= 3, 'caught=' + s.caughtTotal);
   check('ledger matches catches', s.ledger.length === s.caughtTotal);
   const sum = s.ledger.reduce((a, e) => a + e.worth, 0);
-  check('coins = start + ledger worth', s.coins === startCoins + sum, s.coins + ' vs ' + (startCoins + sum));
-  check('dayCoins = ledger worth', s.dayCoins === sum);
+  check('coins = start + ledger + quest rewards', s.coins === startCoins + sum + s.questCoins, s.coins + ' vs ' + (startCoins + sum + s.questCoins));
+  check('dayCoins = ledger + quest rewards', s.dayCoins === sum + s.questCoins);
   check('every worth > 0', s.ledger.every((e) => e.worth > 0 && e.lb > 0));
   check('worth arithmetic exact', s.ledger.every((e) => {
     const sp = globalThis.speciesById(e.speciesId);
-    const w = globalThis.catchWorth(sp, e.lb, globalThis.lureById('crumb'));
+    const w = globalThis.catchWorth(sp, e.lb, globalThis.lureById(e.lureId || 'crumb'), globalThis.weatherById(e.weatherId || 'clear'));
     return w.total === e.worth;
   }));
   check('grade assigned', ['S', 'A', 'B', 'C', 'D'].includes(s.grade), s.grade);
@@ -85,7 +85,7 @@ console.log('== species coverage ==');
 {
   const union = new Set();
   for (const spot of globalThis.SPOTS) for (const row of spot.table) union.add(row[0]);
-  check('all 18 species appear in some spot table', union.size === 18 && globalThis.SPECIES.every((sp) => union.has(sp.id)), 'union=' + union.size);
+  check('all 65 species appear in some spot table', union.size === 65 && globalThis.SPECIES.every((sp) => union.has(sp.id)), 'union=' + union.size);
   // every table row is actually pickable
   for (const spot of globalThis.SPOTS) {
     const s = createGame(999);
@@ -95,8 +95,8 @@ console.log('== species coverage ==');
     const missing = spot.table.map((r) => r[0]).filter((id) => !seen.has(id));
     check('spot ' + spot.id + ' can roll all ' + spot.table.length + ' species', missing.length === 0, 'missing: ' + missing.join(','));
   }
-  check('data counts: 18 species / 4 spots / 6 rods / 12 lures',
-    globalThis.SPECIES.length === 18 && globalThis.SPOTS.length === 4 && globalThis.RODS.length === 6 && globalThis.LURES.length === 12);
+  check('data counts: 65 species / 8 spots / 12 rods / 24 lures / 12 quests / 16 badges',
+    globalThis.SPECIES.length === 65 && globalThis.SPOTS.length === 8 && globalThis.RODS.length === 12 && globalThis.LURES.length === 24 && globalThis.QUESTS.length === 12 && globalThis.ACHIEVEMENTS.length === 16);
 }
 
 console.log('== every species catchable in a fight (best gear) ==');
@@ -224,6 +224,40 @@ console.log('== determinism ==');
     return gameToText(s);
   };
   check('same seed -> same day', run() === run());
+}
+
+
+console.log('== weather/tide/quests/save armour ==');
+{
+  const s = createGame(31337); s.mode = 'play';
+  check('weather+tide assigned', !!globalThis.weatherById(s.weatherId) && !!globalThis.tideById(s.tideId));
+  // lure preference + time habit shift the table measurably
+  const countPref = (lureId) => { const g = createGame(555); g.spotId='reef'; g.lureId=lureId; g.clockT=0.9; let n=0; for(let i=0;i<3000;i++){const sp=pickSpecies(g).species; if(sp.pref===globalThis.lureById(lureId).cat)n++;} return n; };
+  check('lure preference pulls its category', countPref('firefly') > countPref('crumb'));
+  // corrupt saves never crash and clamp
+  const bad = [null, 42, 'x', [], {coins: NaN}, {coins:-50, ownedRods:{nope:true}, rodId:'nope', spotId:'nope'}, {coins:1e18, seenSpecies:{minnow:true, fake:true}}];
+  let okAll = true;
+  for (const b of bad) { const v = globalThis.sanitizeSave(b); if (!(v.coins>=0 && v.coins<=9999999 && v.ownedRods.twig && globalThis.spotById(v.spotId))) okAll=false; }
+  check('corrupt save sanitized', okAll);
+  check('unknown species filtered from save', !globalThis.sanitizeSave({seenSpecies:{fake:true}}).seenSpecies.fake);
+  // quest + badge unlock on catch
+  const g = createGame(808); g.mode='play'; g.caughtTotal=4;
+  const sp = globalThis.speciesById('leviathan');
+  g.pendingFish={species:sp,lb:25}; g.phase='fight'; g.castX=800;
+  g.fight={species:sp,lb:25,tension:50,distance:3,stamina:10,snapT:0,surgeT:99,surgeOn:0,leapT:0,leapCd:99,fishX:600,fishY:400,angle:0};
+  for(let i=0;i<600 && g.phase==='fight';i++) stepWorld(g,STEP,{hold:true,press:false});
+  check('legendary catch unlocks quest+badge', g.phase==='caught' && g.legendaryCaught===1 && Object.keys(g.questDone).length>=1 && Object.keys(g.achDone).length>=1, gameToText(g));
+  // every spot/weather/tide combo picks finite fish
+  let finite=true;
+  for(const spot of globalThis.SPOTS) for(const w of globalThis.WEATHERS) for(const t of globalThis.TIDES){
+    const gg=createGame(1); gg.spotId=spot.id; gg.weatherId=w.id; gg.tideId=t.id;
+    const f=pickSpecies(gg); if(!f.species || !Number.isFinite(f.lb) || f.lb<=0) finite=false;
+  }
+  check('all spot x weather x tide picks finite', finite);
+  // press spam + random hold fuzz, 3 days
+  const fz=createGame(2026); fz.mode='play'; let nan=false;
+  for(let i=0;i<60*900;i++){ stepWorld(fz,STEP,{hold:(i%37)<18,press:(i%53)===0}); drain(fz); if(!finiteState(fz)){nan=true;break;} if(fz.mode==='settlement') nextDay(fz); }
+  check('15-min fuzz no NaN', !nan, gameToText(fz));
 }
 
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : '\n' + failures + ' CHECK(S) FAILED');

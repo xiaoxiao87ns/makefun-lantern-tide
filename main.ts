@@ -3,8 +3,8 @@
 // Lantern Tide is a night-harbour fishing game: you cast from a lantern-lit pier into black
 // water, read the bite, and play the fish in on a line that visibly strains. The day's haul is
 // kept in the tide ledger, the log that prices every catch so the settlement shows what the
-// night was worth. The catalogue the game is built from: 18 species across 4 fishing spots,
-// 6 rods and 12 lures, each changing what bites and what the catch pays.
+// night was worth. The catalogue the game is built from: 65 species across 8 fishing spots,
+// 12 rods, 24 lures, 12 quests and 16 badges, each changing what bites and what the catch pays.
 //
 // This file is only the delivery step; the game itself lives in game/ as plain static files a
 // desktop browser opens offline (game/index.html plus its modules, nothing fetched over a
