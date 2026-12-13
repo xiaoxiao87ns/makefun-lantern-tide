@@ -26,14 +26,25 @@ function drain(s) { const e = s.events.slice(); s.events = []; return e; }
 // Autopilot: cast when idle, press the instant the real bite lands, then hold
 // the tension needle inside the rod's green zone (reel low, ease high).
 function autopilotInput(s) {
-  const input = { hold: false, press: false };
+  const input = { hold: false, press: false, steer: 0 };
   if (s.mode !== 'play') return input;
   if (s.phase === 'idle') input.press = true;
   else if (s.phase === 'bite') input.press = true;
   else if (s.phase === 'fight' && s.fight) {
+    const f = s.fight;
     const rod = globalThis.rodById(s.rodId);
     const hi = 70 + rod.tolerance - 4;
-    input.hold = s.fight.tension < hi - 8;
+    input.steer = -(f.pullDir || 1); // counter-steer the pull
+    input.hold = f.tension < hi - 8 && !(f.surgeWarnT > 0); // ease the telegraph
+    if (f.leapT > 0 && !f.bowed) {
+      const lt = 1 - f.leapT / 0.62;
+      if (lt > 0.35 && lt < 0.7) input.press = true; // bow at the apex
+    }
+    if (f.landing) {
+      const needle = 0.5 + Math.sin((f.landT || 0) * Math.PI * 2) * 0.5;
+      if (needle > 0.45 && needle < 0.55) input.press = true; // tap the green
+      input.hold = false;
+    }
   }
   return input;
 }
@@ -72,7 +83,7 @@ console.log('== full day, autopilot (classic twig rod) ==');
   check('worth arithmetic exact', s.ledger.every((e) => {
     const sp = globalThis.speciesById(e.speciesId);
     const w = globalThis.catchWorth(sp, e.lb, globalThis.lureById(e.lureId || 'crumb'), globalThis.weatherById(e.weatherId || 'clear'));
-    return w.total === e.worth;
+    return w.total + (e.style || 0) === e.worth;
   }));
   check('grade assigned', ['S', 'A', 'B', 'C', 'D'].includes(s.grade), s.grade);
   check('saw cast+bite+hook events', ['cast', 'bite', 'hookSet', 'stamp'].every((e) => allEvents.includes(e)));
@@ -245,7 +256,7 @@ console.log('== weather/tide/quests/save armour ==');
   const sp = globalThis.speciesById('leviathan');
   g.pendingFish={species:sp,lb:25}; g.phase='fight'; g.castX=800;
   g.fight={species:sp,lb:25,tension:50,distance:3,stamina:10,snapT:0,surgeT:99,surgeOn:0,leapT:0,leapCd:99,fishX:600,fishY:400,angle:0};
-  for(let i=0;i<600 && g.phase==='fight';i++) stepWorld(g,STEP,{hold:true,press:false});
+  for(let i=0;i<60*60 && g.phase==='fight';i++) stepWorld(g,STEP,autopilotInput(g));
   check('legendary catch unlocks quest+badge', g.phase==='caught' && g.legendaryCaught===1 && Object.keys(g.questDone).length>=1 && Object.keys(g.achDone).length>=1, gameToText(g));
   // every spot/weather/tide combo picks finite fish
   let finite=true;
@@ -258,6 +269,85 @@ console.log('== weather/tide/quests/save armour ==');
   const fz=createGame(2026); fz.mode='play'; let nan=false;
   for(let i=0;i<60*900;i++){ stepWorld(fz,STEP,{hold:(i%37)<18,press:(i%53)===0}); drain(fz); if(!finiteState(fz)){nan=true;break;} if(fz.mode==='settlement') nextDay(fz); }
   check('15-min fuzz no NaN', !nan, gameToText(fz));
+}
+
+console.log('== fight stages: steer / surge / leap / landing / style ==');
+{
+  const mkFight = (seed, spId, lb) => {
+    const s = createGame(seed); s.mode = 'play';
+    const sp = globalThis.speciesById(spId);
+    s.pendingFish = { species: sp, lb };
+    s.phase = 'fight'; s.castX = 820;
+    s.fight = { species: sp, lb, tension: 50, distance: 60, stamina: 90,
+      snapT: 0, surgeT: 99, surgeOn: 0, leapT: 0, leapCd: 99,
+      fishX: 640, fishY: 400, angle: 0,
+      pullDir: -1, pullT: 99, balance: 0, surgeWarnT: 0, surgeEased: false,
+      bowed: false, landing: false, landT: 0, landCd: 0, landWait: 0, perfects: 0 };
+    return s;
+  };
+  // counter-steer recentres balance and drains stamina faster than wrong-way
+  const counter = mkFight(61, 'bass', 4), wrong = mkFight(61, 'bass', 4);
+  counter.fight.tension = wrong.fight.tension = 38;
+  for (let i = 0; i < 45; i++) {
+    stepWorld(counter, STEP, { hold: true, press: false, steer: 1 });
+    stepWorld(wrong, STEP, { hold: true, press: false, steer: -1 });
+    drain(counter); drain(wrong);
+  }
+  check('counter-steer beats wrong-way (balance+tension+distance)',
+    counter.fight.balance > wrong.fight.balance &&
+    counter.fight.tension < wrong.fight.tension &&
+    counter.fight.distance < wrong.fight.distance,
+    JSON.stringify([counter.fight.balance, wrong.fight.balance]));
+  // surge telegraph: releasing inside the warning pays a perfect
+  const sg = mkFight(62, 'pike', 6);
+  sg.fight.surgeT = 0.01;
+  let ev = [];
+  for (let i = 0; i < 40 && sg.phase === 'fight'; i++) {
+    stepWorld(sg, STEP, { hold: false, press: false, steer: 1 });
+    ev = ev.concat(drain(sg));
+  }
+  check('perfect ease on surge telegraph', sg.fight.perfects >= 1 && ev.includes('perfect'),
+    'perfects=' + sg.fight.perfects);
+  // leap bow at apex
+  const lp = mkFight(63, 'koi', 5);
+  lp.fight.leapT = 0.31; lp.fight.tension = 70;
+  stepWorld(lp, STEP, { hold: false, press: true, steer: 0 });
+  check('perfect bow drops tension + pays style',
+    lp.fight.perfects === 1 && lp.fight.tension < 55, 'tension=' + lp.fight.tension);
+  // landing sweep: green tap lands, red tap surges away
+  const ld = mkFight(64, 'bass', 4);
+  ld.fight.distance = 14; ld.fight.stamina = 20;
+  stepWorld(ld, STEP, { hold: false, press: false, steer: 1 });
+  check('landing stage arms at the pier', ld.fight && ld.fight.landing === true);
+  let landed = false;
+  for (let i = 0; i < 60 * 10 && ld.phase === 'fight'; i++) {
+    stepWorld(ld, STEP, autopilotInput(ld)); drain(ld);
+    if (ld.phase === 'caught') landed = true;
+  }
+  check('landing sweep green tap catches', landed && ld.ledger.length === 1);
+  check('style bonus in ledger worth', ld.ledger[0].style >= 5 &&
+    ld.ledger[0].worth === ld.ledger[0].base + ld.ledger[0].bonus + ld.ledger[0].style,
+    JSON.stringify(ld.ledger[0]));
+  const whiff = mkFight(65, 'bass', 4);
+  whiff.fight.distance = 14;
+  stepWorld(whiff, STEP, { hold: false, press: false, steer: 1 });
+  whiff.fight.landT = 0.25; // needle at the red edge
+  stepWorld(whiff, STEP, { hold: false, press: true, steer: 1 });
+  check('landing whiff surges back out',
+    whiff.phase === 'fight' && whiff.fight.landing === false && whiff.fight.distance > 20,
+    'distance=' + (whiff.fight && whiff.fight.distance));
+  // hand-built fight objects (no stage fields) never crash
+  const bare = createGame(66); bare.mode = 'play';
+  const bsp = globalThis.speciesById('perch');
+  bare.pendingFish = { species: bsp, lb: 2 }; bare.phase = 'fight'; bare.castX = 800;
+  bare.fight = { species: bsp, lb: 2, tension: 40, distance: 50, stamina: 80,
+    snapT: 0, surgeT: 9, surgeOn: 0, leapT: 0, leapCd: 9, fishX: 600, fishY: 400, angle: 0 };
+  let bareOk = true;
+  for (let i = 0; i < 600 && bare.phase === 'fight'; i++) {
+    stepWorld(bare, STEP, autopilotInput(bare)); drain(bare);
+    if (!finiteState(bare)) { bareOk = false; break; }
+  }
+  check('bare fight object defaults safely', bareOk);
 }
 
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : '\n' + failures + ' CHECK(S) FAILED');
