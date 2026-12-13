@@ -12,13 +12,14 @@
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Lantern Tide: a night harbour fishing game. Cast with Space, read the bobber bite, hold to reel and release to ease the line tension, stamp catches in the tide ledger, and buy rods and lures with your coins."></canvas>
+<canvas id="game" aria-label="Lantern Tide: a night harbour fishing game. Cast with Space, read the bobber bite, hold to reel, release to ease, steer with the arrow keys against the fish's pull, bow to its leap and tap the landing sweep in the green, stamp catches in the tide ledger, and buy rods and lures with your coins."></canvas>
 <p id="status" role="status" aria-live="polite"></p>
 <!-- Classic scripts (no modules) so the game also runs from file:// where
      module CORS would block it. Load order is the dependency order. -->
 <script src="./src/data.js"></script>
 <script src="./src/audio.js"></script>
 <script src="./src/world.js"></script>
+<script src="./src/art.js"></script>
 <script src="./src/render.js"></script>
 <script src="./src/input.js"></script>
 <script src="./src/shots.js"></script>
