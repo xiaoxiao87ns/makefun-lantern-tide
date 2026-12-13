@@ -21,6 +21,8 @@ function createInput(canvas, renderer, handlers) {
       if (!e.repeat && handlers.onToggleSpots) handlers.onToggleSpots();
     } else if (e.code === 'KeyB') {
       if (!e.repeat && handlers.onToggleShop) handlers.onToggleShop();
+    } else if (e.code === 'KeyG') {
+      if (!e.repeat && handlers.onToggleAlmanac) handlers.onToggleAlmanac();
     } else if (e.code === 'KeyM') {
       if (!e.repeat && handlers.onMute) handlers.onMute();
     } else if (e.code === 'KeyP') {
@@ -29,7 +31,7 @@ function createInput(canvas, renderer, handlers) {
       if (!e.repeat && handlers.onEscape) handlers.onEscape();
     } else if (e.code === 'Enter') {
       if (!e.repeat && handlers.onConfirm) handlers.onConfirm();
-    } else if (/^Digit[1-4]$/.test(e.code)) {
+    } else if (/^Digit[1-8]$/.test(e.code)) {
       if (!e.repeat && handlers.onDigit) handlers.onDigit(Number(e.code.slice(5)));
     } else if (e.code === 'KeyF') {
       if (!e.repeat) {
@@ -57,6 +59,8 @@ function createInput(canvas, renderer, handlers) {
     if (handlers.onGesture) handlers.onGesture();
   }, { passive: false });
   canvas.addEventListener('touchend', function (e) { e.preventDefault(); mouseHeld = false; }, { passive: false });
+  canvas.addEventListener('touchcancel', function () { mouseHeld = false; });
+  window.addEventListener('blur', function () { mouseHeld = false; spaceHeld = false; });
 
   return {
     // consumed once per frame by main; press applies to the first step only

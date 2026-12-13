@@ -56,8 +56,20 @@ function createAudio() {
     } catch (e) { /* silent */ }
   }
 
+  var musicTimer = null, musicStep = 0;
+  var CHORDS = [[220, 261.6, 329.6], [174.6, 220, 261.6], [196, 246.9, 293.7], [164.8, 196, 246.9]];
+  function musicBar() {
+    if (!ctx || muted) return;
+    var chord = CHORDS[musicStep % CHORDS.length]; musicStep++;
+    for (var i = 0; i < chord.length; i++) tone(chord[i], chord[i], 3.6, 'sine', 0.028, i * 0.08);
+    tone(chord[0] * 2, chord[0] * 2, 1.8, 'triangle', 0.016, 0.9);
+    noise(2.8, 0.018, 420, 0.5); // harbour water wash
+  }
   return {
-    unlock: function () { ensure(); },
+    unlock: function () {
+      if (!ensure()) return;
+      if (!musicTimer) { musicBar(); musicTimer = setInterval(musicBar, 3600); }
+    },
     setMuted: function (m) { muted = !!m; },
     isMuted: function () { return muted; },
     cast: function () { noise(0.18, 0.12, 1400, 0.6); tone(700, 180, 0.22, 'sine', 0.06); },

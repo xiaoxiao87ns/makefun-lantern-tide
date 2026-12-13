@@ -9,7 +9,7 @@ var VIRTUAL_H = 720;
 var WATER_Y = 302;          // waterline in virtual pixels
 var ROD_TIP = { x: 296, y: 140 };
 var DAY_SECONDS = 300;      // one classic day: dawn to dusk
-var DAY_QUOTA = 150;        // coins to earn by dusk for a clean grade
+var DAY_QUOTA = 350;        // coins to earn by dusk for a clean grade
 
 function createRng(seed) {
   var a = seed >>> 0 || 1;
@@ -73,7 +73,12 @@ function createGame(seed) {
     tickT: 0,
     endless: false,
     settled: false,
-    paused: false
+    paused: false,
+    weatherId: WEATHERS[Math.abs(seed) % WEATHERS.length].id,
+    tideId: TIDES[Math.abs(Math.floor(seed / 7)) % TIDES.length].id,
+    questDone: {}, achDone: {}, questCoins: 0,
+    rareCaught: 0, epicCaught: 0, legendaryCaught: 0,
+    spotsCaught: {}, biggestLb: 0, lastUnlock: null
   };
   return state;
 }
@@ -107,10 +112,16 @@ function floater(state, x, y, text, color, size) {
 function pickSpecies(state) {
   var spot = spotById(state.spotId);
   var lure = lureById(state.lureId);
+  var weather = weatherById(state.weatherId);
+  var tide = tideById(state.tideId);
+  var tod = timeWordFor(state.clockT);
   var total = 0, weights = [];
   for (var i = 0; i < spot.table.length; i++) {
     var sp = speciesById(spot.table[i][0]);
-    var w = spot.table[i][1] * (sp.bonus > 0 ? lure.rareBias : 1);
+    var w = spot.table[i][1] * (sp.tier >= 2 ? lure.rareBias * weather.rare * tide.rare : 1);
+    if (sp.pref === lure.cat) w *= 2.2;              // lure preference matters
+    if (sp.time === tod) w *= 1.8; else w *= 0.55;   // dawn/day/dusk/night habits
+    if (spot.depth >= sp.depth[0] && spot.depth <= sp.depth[1]) w *= 1.5; else w *= 0.6;
     weights.push(w); total += w;
   }
   var r = state.rng() * total;
@@ -154,7 +165,7 @@ function landBobber(state) {
   state.bobber.x = state.castX; state.bobber.y = WATER_Y + 6;
   state.pendingFish = pickSpecies(state);
   state.waitT = 0;
-  state.biteAt = (2.4 + state.rng() * 3.6) / lure.biteSpeed;
+  state.biteAt = (2.4 + state.rng() * 3.6) / (lure.biteSpeed * weatherById(state.weatherId).bite * tideById(state.tideId).bite);
   state.nibbleAt = state.biteAt * (0.3 + state.rng() * 0.25);
   state.nibbleT = 0;
   state.phase = 'waiting';
@@ -216,14 +227,53 @@ function endFightGone(state, snapped) {
   state.fight = null;
 }
 
+function progressValue(state, type) {
+  if (type === 'catch') return state.caughtTotal;
+  if (type === 'seen') return Object.keys(state.seenSpecies).length;
+  if (type === 'rare') return state.rareCaught;
+  if (type === 'epic') return state.epicCaught;
+  if (type === 'legendary') return state.legendaryCaught;
+  if (type === 'lb') return state.caughtLb;
+  if (type === 'spots') return Object.keys(state.spotsCaught).length;
+  if (type === 'big') return state.biggestLb;
+  if (type === 'dayCoins') return state.dayCoins;
+  return 0;
+}
+function checkUnlocks(state) {
+  var i, q;
+  for (i = 0; i < QUESTS.length; i++) {
+    q = QUESTS[i];
+    if (!state.questDone[q.id] && progressValue(state, q.type) >= q.goal) {
+      state.questDone[q.id] = true;
+      state.coins += q.reward; state.dayCoins += q.reward; state.questCoins += q.reward;
+      state.lastUnlock = 'QUEST ' + q.name + ' +$' + q.reward;
+      floater(state, 560, 150, 'QUEST +' + '$' + q.reward, '#7dd87d', 34);
+      emit(state, 'chime');
+    }
+  }
+  for (i = 0; i < ACHIEVEMENTS.length; i++) {
+    q = ACHIEVEMENTS[i];
+    if (!state.achDone[q.id] && progressValue(state, q.type) >= q.goal) {
+      state.achDone[q.id] = true;
+      state.lastUnlock = 'BADGE ' + q.name;
+      floater(state, 560, 196, 'BADGE ' + q.name, '#b48aff', 28);
+      emit(state, 'coin');
+    }
+  }
+}
+function activeQuest(state) {
+  for (var i = 0; i < QUESTS.length; i++) if (!state.questDone[QUESTS[i].id]) return QUESTS[i];
+  return null;
+}
+
 function resolveCatch(state) {
   var f = state.fight;
   var lure = lureById(state.lureId);
-  var w = catchWorth(f.species, f.lb, lure);
+  var w = catchWorth(f.species, f.lb, lure, weatherById(state.weatherId));
   var entry = {
     speciesId: f.species.id, name: f.species.name, lb: f.lb,
     base: w.base, bonus: w.bonus, worth: w.total,
-    spotId: state.spotId, day: state.day, stampT: 0, rare: w.bonus > 0
+    spotId: state.spotId, day: state.day, stampT: 0, rare: f.species.tier >= 2, weatherId: state.weatherId, lureId: state.lureId, rarity: f.species.rarity
   };
   state.ledger.push(entry);
   state.coins += w.total;
@@ -231,6 +281,12 @@ function resolveCatch(state) {
   state.caughtTotal += 1;
   state.caughtLb += f.lb;
   state.seenSpecies[f.species.id] = true;
+  state.spotsCaught[state.spotId] = true;
+  if (f.species.tier >= 2) state.rareCaught += 1;
+  if (f.species.tier >= 3) state.epicCaught += 1;
+  if (f.species.tier >= 4) state.legendaryCaught += 1;
+  if (f.lb > state.biggestLb) state.biggestLb = f.lb;
+  checkUnlocks(state);
   if (!state.bestCatch || w.total > state.bestCatch.worth) {
     state.bestCatch = { name: f.species.name, lb: f.lb, worth: w.total };
   }
@@ -455,6 +511,8 @@ function nextDay(state) {
   state.quota = Math.round(DAY_QUOTA * (1 + (state.day - 1) * 0.25));
   state.settled = false;
   state.grade = null;
+  state.weatherId = WEATHERS[Math.floor(state.rng() * WEATHERS.length)].id;
+  state.tideId = TIDES[Math.floor(state.rng() * TIDES.length)].id;
   state.mode = 'play';
   state.view = 'play';
   state.phase = 'idle';
@@ -509,7 +567,44 @@ function gameToText(state) {
     spot: state.spotId, rod: state.rodId, lure: state.lureId,
     caught: state.caughtTotal, ledgerEntries: state.ledger.length,
     speciesSeen: Object.keys(state.seenSpecies).length,
+    weather: state.weatherId, tide: state.tideId,
+    questsDone: Object.keys(state.questDone).length,
+    badges: Object.keys(state.achDone).length,
     fight: f ? { species: f.species.id, lb: f.lb, tension: Math.round(f.tension), distance: Math.round(f.distance), stamina: Math.round(f.stamina) } : null,
     pending: state.pendingFish ? state.pendingFish.species.id : null
   });
+}
+
+// Corrupt-save armour: anything non-finite, negative, unknown or wrong-typed
+// is dropped to defaults. Used by main.js loadSave; unit-tested headless.
+function sanitizeSave(raw) {
+  var out = { coins: 120, ownedRods: { twig: true }, ownedLures: { crumb: true },
+    rodId: 'twig', lureId: 'crumb', spotId: 'pier', seenSpecies: {}, questDone: {}, achDone: {},
+    caughtTotal: 0, caughtLb: 0, rareCaught: 0, epicCaught: 0, legendaryCaught: 0, biggestLb: 0, spotsCaught: {} };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  function num(v, lo, hi, dflt) { return (typeof v === 'number' && isFinite(v)) ? clamp(v, lo, hi) : dflt; }
+  out.coins = Math.floor(num(raw.coins, 0, 9999999, 120));
+  out.caughtTotal = Math.floor(num(raw.caughtTotal, 0, 1000000, 0));
+  out.caughtLb = num(raw.caughtLb, 0, 10000000, 0);
+  out.rareCaught = Math.floor(num(raw.rareCaught, 0, 1000000, 0));
+  out.epicCaught = Math.floor(num(raw.epicCaught, 0, 1000000, 0));
+  out.legendaryCaught = Math.floor(num(raw.legendaryCaught, 0, 1000000, 0));
+  out.biggestLb = num(raw.biggestLb, 0, 10000, 0);
+  function filterIds(obj, list, base) {
+    var r = base || {};
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+      for (var i = 0; i < list.length; i++) if (obj[list[i].id]) r[list[i].id] = true;
+    }
+    return r;
+  }
+  out.ownedRods = filterIds(raw.ownedRods, RODS, { twig: true });
+  out.ownedLures = filterIds(raw.ownedLures, LURES, { crumb: true });
+  out.seenSpecies = filterIds(raw.seenSpecies, SPECIES, {});
+  out.questDone = filterIds(raw.questDone, QUESTS, {});
+  out.achDone = filterIds(raw.achDone, ACHIEVEMENTS, {});
+  out.spotsCaught = filterIds(raw.spotsCaught, SPOTS, {});
+  if (typeof raw.rodId === 'string' && out.ownedRods[raw.rodId]) out.rodId = raw.rodId;
+  if (typeof raw.lureId === 'string' && out.ownedLures[raw.lureId]) out.lureId = raw.lureId;
+  if (typeof raw.spotId === 'string') { for (var j = 0; j < SPOTS.length; j++) if (SPOTS[j].id === raw.spotId) out.spotId = raw.spotId; }
+  return out;
 }

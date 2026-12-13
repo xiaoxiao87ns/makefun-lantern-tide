@@ -26,25 +26,31 @@ var renderer = createRenderer(canvas);
 var audio = createAudio();
 
 function loadSave() {
-  if (shot) return; // screenshots are staged, never polluted by a save
+  if (shot) return;
   try {
     var raw = window.localStorage.getItem(SAVE_KEY);
     if (!raw) return;
-    var s = JSON.parse(raw);
-    if (typeof s.coins === 'number') state.coins = s.coins;
-    if (s.ownedRods) state.ownedRods = s.ownedRods;
-    if (s.ownedLures) state.ownedLures = s.ownedLures;
-    if (s.rodId && rodById(s.rodId) && state.ownedRods[s.rodId]) state.rodId = s.rodId;
-    if (s.lureId && lureById(s.lureId) && state.ownedLures[s.lureId]) state.lureId = s.lureId;
-    if (s.spotId && spotById(s.spotId)) state.spotId = s.spotId;
-  } catch (e) { /* private window: fresh start */ }
+    var v = sanitizeSave(JSON.parse(raw));
+    state.coins = v.coins; state.ownedRods = v.ownedRods; state.ownedLures = v.ownedLures;
+    state.rodId = v.rodId; state.lureId = v.lureId; state.spotId = v.spotId;
+    state.seenSpecies = v.seenSpecies; state.questDone = v.questDone; state.achDone = v.achDone;
+    state.caughtTotal = v.caughtTotal; state.caughtLb = v.caughtLb;
+    state.rareCaught = v.rareCaught; state.epicCaught = v.epicCaught;
+    state.legendaryCaught = v.legendaryCaught; state.biggestLb = v.biggestLb;
+    state.spotsCaught = v.spotsCaught;
+  } catch (e) { /* corrupt/private: fresh start, never crash */ }
 }
 function saveGame() {
   if (shot) return;
   try {
     window.localStorage.setItem(SAVE_KEY, JSON.stringify({
       coins: state.coins, ownedRods: state.ownedRods, ownedLures: state.ownedLures,
-      rodId: state.rodId, lureId: state.lureId, spotId: state.spotId
+      rodId: state.rodId, lureId: state.lureId, spotId: state.spotId,
+      seenSpecies: state.seenSpecies, questDone: state.questDone, achDone: state.achDone,
+      caughtTotal: state.caughtTotal, caughtLb: state.caughtLb,
+      rareCaught: state.rareCaught, epicCaught: state.epicCaught,
+      legendaryCaught: state.legendaryCaught, biggestLb: state.biggestLb,
+      spotsCaught: state.spotsCaught
     }));
   } catch (e) { /* storage off: session-only progress */ }
 }
@@ -93,7 +99,7 @@ var input = createInput(canvas, renderer, {
     statusEl.textContent = state.paused ? 'Paused.' : 'Playing.';
   },
   onEscape: function () {
-    if (state.view === 'shop' || state.view === 'spots') { state.view = 'play'; return; }
+    if (state.view === 'shop' || state.view === 'spots' || state.view === 'almanac') { state.view = 'play'; return; }
     if (state.mode === 'play') {
       state.paused = !state.paused;
       statusEl.textContent = state.paused ? 'Paused.' : 'Playing.';
@@ -107,6 +113,11 @@ var input = createInput(canvas, renderer, {
   onToggleSpots: function () {
     if (state.mode !== 'play') return;
     state.view = state.view === 'spots' ? 'play' : 'spots';
+    audio.ui();
+  },
+  onToggleAlmanac: function () {
+    if (state.mode !== 'play') return;
+    state.view = state.view === 'almanac' ? 'play' : 'almanac';
     audio.ui();
   },
   onMute: function () {

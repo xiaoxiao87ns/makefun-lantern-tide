@@ -19,12 +19,12 @@ function shotBase(state) {
   state.view = 'play';
   state.day = 1;
   state.clockT = 0.42;
-  state.coins = 640;
-  state.dayCoins = 213;
+  state.coins = 1840;
+  state.dayCoins = 486;
   state.quota = DAY_QUOTA;
-  state.caughtTotal = 6;
+  state.caughtTotal = 14;
   state.caughtLb = 24.6;
-  state.seenSpecies = { minnow: true, sardine: true, perch: true, bass: true, carp: true, trout: true, lanterncarp: true };
+  state.seenSpecies = {}; for (var si2 = 0; si2 < 34; si2++) state.seenSpecies[SPECIES[si2].id] = true;
   state.ledger = [
     shotEntry('minnow', 0.8, 'pier', 1),
     shotEntry('bass', 3.4, 'pier', 1),
@@ -34,8 +34,8 @@ function shotBase(state) {
   state.bestCatch = { name: 'Lantern Carp', lb: 3.9, worth: 60 };
   state.rodId = 'carbon';
   state.lureId = 'moonbait';
-  state.ownedRods = { twig: true, bamboo: true, cedar: true, carbon: true };
-  state.ownedLures = { crumb: true, glowworm: true, spoon: true, feather: true, squidstrip: true, mirror: true, moonbait: true };
+  state.ownedRods = { twig: true, bamboo: true, cedar: true, willow: true, carbon: true, glass: true };
+  state.ownedLures = { crumb: true, glowworm: true, spoon: true, feather: true, squidstrip: true, mirror: true, firefly: true, pearljig: true, moonbait: true };
   state.spotId = 'reef';
   state.phase = 'idle';
   state.phaseT = 0;
@@ -44,6 +44,11 @@ function shotBase(state) {
   state.message = null;
   state.trauma = 0;
   state.time = 42;
+  state.weatherId = 'ember'; state.tideId = 'high';
+  state.questDone = { q_catch5: true, q_seen10: true };
+  state.achDone = { a_first: true, a_10: true, a_seen16: true, a_rare1: true };
+  state.rareCaught = 4; state.epicCaught = 1; state.biggestLb = 9.4;
+  state.spotsCaught = { pier: true, mangrove: true, reef: true, kelp: true };
 }
 
 // Returns the screen name ('play' | 'settlement') to draw over the staged state.
@@ -53,18 +58,18 @@ function stageShot(name, state) {
     // mid-fight climax: a Reef Emperor leaping at the surface, tension in the red
     var sp = speciesById('emperor');
     state.rodId = 'cedar'; // narrower green zone, so 91 reads as danger
-    state.castX = 770;
+    state.castX = 830;
     state.phase = 'fight';
     state.phaseT = 0;
     state.fight = {
       species: sp, lb: 9.4,
-      tension: 91, distance: 42, stamina: 46,
+      tension: 91, distance: 58, stamina: 46,
       snapT: 0.3, surgeT: 2.4, surgeOn: 0.4,
       leapT: 0.34, leapCd: 2.2,
       fishX: 0, fishY: 0, angle: 0
     };
     var lt = 1 - 0.34 / 0.6;
-    state.fight.fishX = lerp(340, state.castX, 0.42);
+    state.fight.fishX = lerp(340, state.castX, 0.58);
     state.fight.fishY = WATER_Y + 26 - Math.sin(lt * Math.PI) * 92;
     state.fight.angle = lerp(-0.7, 0.7, lt);
     state.bobber.x = state.fight.fishX;
@@ -75,8 +80,7 @@ function stageShot(name, state) {
     burst(state, state.fight.fishX, WATER_Y + 2, 22, '#dff2ff', 170, 120);
     ripple(state, state.fight.fishX, WATER_Y + 6, 90);
     ripple(state, state.castX, WATER_Y + 6, 54);
-    say(state, 'HOOKED! REEF EMPEROR', '#ffd166');
-    state.message.t = 0.6;
+    state.message = null; // worth panel is the headline; keep the leap unobstructed
     return 'play';
   }
   if (name === 'spots') {
@@ -86,6 +90,10 @@ function stageShot(name, state) {
     state.bobber.x = 650; state.bobber.y = WATER_Y + 6; state.bobber.dunk = 0.5;
     state.castX = 650;
     spawnShadows(state);
+    return 'play';
+  }
+  if (name === 'almanac') {
+    state.view = 'almanac';
     return 'play';
   }
   if (name === 'shop') {
