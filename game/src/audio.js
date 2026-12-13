@@ -87,6 +87,11 @@ function createAudio() {
     buy: function () { tone(988, 988, 0.07, 'square', 0.08); tone(1319, 1319, 0.12, 'square', 0.08, 0.06); },
     denied: function () { tone(220, 160, 0.15, 'square', 0.1); },
     chime: function () { tone(659, 659, 0.12, 'triangle', 0.12); tone(880, 880, 0.12, 'triangle', 0.12, 0.1); tone(1319, 1319, 0.25, 'triangle', 0.14, 0.2); },
-    ui: function () { tone(700, 700, 0.05, 'sine', 0.08); }
+    ui: function () { tone(700, 700, 0.05, 'sine', 0.08); },
+    perfect: function () { tone(1046, 1046, 0.09, 'triangle', 0.14); tone(1568, 1568, 0.18, 'triangle', 0.14, 0.07); },
+    bow: function () { noise(0.2, 0.14, 900, 0.7); tone(500, 300, 0.18, 'sine', 0.08); },
+    landing: function () { tone(784, 784, 0.1, 'square', 0.09); tone(1046, 1046, 0.14, 'square', 0.09, 0.09); },
+    surgeWarn: function () { tone(440, 440, 0.09, 'square', 0.07); tone(440, 440, 0.09, 'square', 0.07, 0.13); },
+    pullShift: function () { noise(0.14, 0.1, 600, 0.8); }
   };
 }

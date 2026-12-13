@@ -64,13 +64,17 @@ function stageShot(name, state) {
     state.fight = {
       species: sp, lb: 9.4,
       tension: 91, distance: 58, stamina: 46,
-      snapT: 0.3, surgeT: 2.4, surgeOn: 0.4,
-      leapT: 0.34, leapCd: 2.2,
+      snapT: 0.3, surgeT: 2.4, surgeOn: 0.4, surgeWarnT: 0, surgeEased: false,
+      leapT: 0.34, leapCd: 2.2, bowed: false,
+      pullDir: -1, pullT: 2.2, balance: -58,
+      landing: false, landT: 0, landCd: 0, landWait: 0,
+      perfects: 2, hookGrade: 'perfect',
       fishX: 0, fishY: 0, angle: 0
     };
+    state.steer = 1; // counter-steering against the left pull
     var lt = 1 - 0.34 / 0.6;
     state.fight.fishX = lerp(340, state.castX, 0.58);
-    state.fight.fishY = WATER_Y + 26 - Math.sin(lt * Math.PI) * 92;
+    state.fight.fishY = WATER_Y + 40 - Math.sin(lt * Math.PI) * 92;
     state.fight.angle = lerp(-0.7, 0.7, lt);
     state.bobber.x = state.fight.fishX;
     state.bobber.y = WATER_Y + 6;

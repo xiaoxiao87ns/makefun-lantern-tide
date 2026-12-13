@@ -49,6 +49,12 @@ function fishBodyPath(ctx, sp, L) {
 }
 
 function drawFishShape(ctx, sp, L, t, hero) {
+  // illustrated atlas first; procedural painting is the loading fallback
+  if (typeof drawFishArt === 'function' && drawFishArt(ctx, sp, L, t, hero)) return;
+  drawFishPainted(ctx, sp, L, t, hero);
+}
+
+function drawFishPainted(ctx, sp, L, t, hero) {
   var h = fishBodyPath(ctx, sp, L);
   var wag = Math.sin(t * 7) * 0.16;
   ctx.save();
@@ -150,7 +156,9 @@ function drawFishShape(ctx, sp, L, t, hero) {
   ctx.restore();
 }
 
-function drawFishSilhouette(ctx, L, t, alpha) {
+function drawFishSilhouette(ctx, L, t, alpha, sp) {
+  if (sp && typeof drawFishArtSilhouette === 'function' &&
+      drawFishArtSilhouette(ctx, sp, L, t, alpha)) return;
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.fillStyle = '#04101e';
@@ -352,15 +360,15 @@ function createRenderer(canvas) {
     ctx.fillRect(30, 360, 260, 10);
     // lantern post
     ctx.fillStyle = '#241a10';
-    ctx.fillRect(248, 196, 10, 150);
-    ctx.fillRect(224, 196, 52, 8);
-    var lg = ctx.createRadialGradient(232, 222, 4, 232, 222, 120);
+    ctx.fillRect(274, 196, 10, 150);
+    ctx.fillRect(250, 196, 52, 8);
+    var lg = ctx.createRadialGradient(258, 222, 4, 258, 222, 120);
     lg.addColorStop(0, 'rgba(255,179,71,0.5)'); lg.addColorStop(1, 'rgba(255,179,71,0)');
     ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(232, 222, 120, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffd98a'; rr(ctx, 220, 206, 24, 32, 6); ctx.fill();
-    ctx.fillStyle = '#7a4d14'; ctx.fillRect(218, 202, 28, 6); ctx.fillRect(218, 236, 28, 6);
+    ctx.fillStyle = '#ffd98a'; rr(ctx, 246, 206, 24, 32, 6); ctx.fill();
+    ctx.fillStyle = '#7a4d14'; ctx.fillRect(244, 202, 28, 6); ctx.fillRect(244, 236, 28, 6);
     ctx.strokeStyle = '#7a4d14'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(232, 196); ctx.lineTo(232, 206); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(258, 196); ctx.lineTo(258, 206); ctx.stroke();
     // bucket + coiled rope props
     ctx.fillStyle = '#31435c';
     ctx.beginPath(); ctx.moveTo(52, 344); ctx.lineTo(60, 318); ctx.lineTo(84, 318); ctx.lineTo(92, 344); ctx.closePath(); ctx.fill();
@@ -368,8 +376,24 @@ function createRenderer(canvas) {
     ctx.beginPath(); ctx.arc(282, 338, 11, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.arc(282, 338, 5, 0, Math.PI * 2); ctx.stroke();
 
-    // fisherman silhouette (rim-lit by the lantern)
+    // illustrated fisherman: pose follows the phase, lean follows the fight
     var tensionK = state.phase === 'fight' && state.fight ? state.fight.tension / 100 : 0;
+    var balanceK = state.phase === 'fight' && state.fight ? (state.fight.balance || 0) / 100 : 0;
+    var pose = state.phase === 'caught' ? 3 : state.phase === 'fight' ? 2
+      : state.phase === 'flying' ? 1 : 0;
+    var fisherH = 242;
+    // contact shadow + lantern pool under the boots (grounding)
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.beginPath(); ctx.ellipse(140, 348, 86, 10, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,179,71,0.13)';
+    ctx.beginPath(); ctx.ellipse(150, 346, 120, 12, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.save();
+    ctx.translate(140, 346);
+    ctx.rotate(-tensionK * 0.07 + balanceK * 0.05 + (state.steer || 0) * 0.03);
+    var drewFisher = typeof drawFisherArt === 'function' && drawFisherArt(ctx, pose, fisherH);
+    ctx.restore();
+    if (drewFisher) return;
+    // fallback silhouette (rim-lit by the lantern) until the atlas decodes
     var lean = -0.06 - tensionK * 0.22 + (state.phase === 'caught' ? 0.14 : 0);
     var caught = state.phase === 'caught';
     ctx.save();
@@ -406,18 +430,27 @@ function createRenderer(canvas) {
   }
 
   function rodTipDraw(state) {
-    // rod flexes down as tension rises; tip drawn position follows
-    var bend = 0;
-    if (state.phase === 'fight' && state.fight) bend = state.fight.tension / 100;
-    else if (state.phase === 'bite') bend = 0.45;
+    // rod flexes down as tension rises and sideways with steer/balance
+    var bend = 0, sway = 0;
+    if (state.phase === 'fight' && state.fight) {
+      bend = state.fight.tension / 100;
+      sway = (state.steer || 0) * 26 + (state.fight.balance || 0) * 0.22;
+    } else if (state.phase === 'bite') bend = 0.45;
     else if (state.phase === 'waiting') bend = 0.12 + Math.sin(state.time * 2) * 0.03;
-    return { x: ROD_TIP.x + bend * 34, y: ROD_TIP.y + bend * 46, bend: bend };
+    return { x: ROD_TIP.x + bend * 34 + sway, y: ROD_TIP.y + bend * 46, bend: bend };
+  }
+
+  // where the illustrated hands grip, per pose (fisher feet at 140,346, H=242)
+  function rodHandleDraw(state) {
+    if (state.phase === 'caught') return { x: 238, y: 228 };
+    if (state.phase === 'fight') return { x: 212, y: 236 };
+    if (state.phase === 'flying') return { x: 238, y: 150 };
+    return { x: 190, y: 224 };
   }
 
   function drawRodLineBobber(state, pal) {
     var tip = rodTipDraw(state);
-    var handle = { x: 196, y: 252 };
-    if (state.phase === 'caught') handle = { x: 196, y: 222 };
+    var handle = rodHandleDraw(state);
     // rod: tapered curve handle -> tip, bending with tension
     var mx = (handle.x + tip.x) / 2, my = (handle.y + tip.y) / 2 + tip.bend * 26;
     ctx.strokeStyle = '#2a1c0e'; ctx.lineCap = 'round';
@@ -489,10 +522,12 @@ function createRenderer(canvas) {
     if (state.phase !== 'waiting' && state.phase !== 'bite' && state.phase !== 'flying') return;
     for (var i = 0; i < state.shadows.length; i++) {
       var s = state.shadows[i];
+      var table = spotById(state.spotId).table;
+      var shadowSp = speciesById(table[Math.floor(hash01(i * 17 + s.ph) * table.length) % table.length][0]);
       ctx.save();
       ctx.translate(s.x, s.y);
       if (s.dir < 0) ctx.scale(-1, 1);
-      drawFishSilhouette(ctx, s.len, state.time + s.ph, 0.4);
+      drawFishSilhouette(ctx, s.len * 1.25, state.time + s.ph, 0.42, shadowSp);
       ctx.restore();
     }
   }
@@ -500,7 +535,7 @@ function createRenderer(canvas) {
   function drawFightFish(state) {
     var f = state.fight;
     if (!f || state.phase !== 'fight') return;
-    var L = clamp(60 + Math.sqrt(f.lb) * 52, 80, 320);
+    var L = clamp(84 + Math.sqrt(f.lb) * 58, 112, 392);
     if (f.leapT > 0) {
       // splash crown at exit point
       ctx.save();
@@ -534,16 +569,16 @@ function createRenderer(canvas) {
     if (state.phase !== 'caught' || !state.caughtFish) return;
     var cf = state.caughtFish;
     var pop = easeOutBack(clamp(state.phaseT / 0.35, 0, 1));
-    var L = clamp(70 + Math.sqrt(cf.lb) * 44, 90, 260) * pop;
+    var L = clamp(92 + Math.sqrt(cf.lb) * 54, 116, 330) * pop;
     ctx.save();
-    ctx.translate(392, 218);
+    ctx.translate(420, 214);
     ctx.rotate(-0.35 + Math.sin(state.time * 4) * 0.05);
     drawFishShape(ctx, cf.species, L, state.time, true);
     ctx.restore();
     // sparkles
     for (var i = 0; i < 5; i++) {
-      var sx = 392 + Math.cos(i * 2.2 + state.time * 2) * 110;
-      var sy = 218 + Math.sin(i * 2.2 + state.time * 2) * 56;
+      var sx = 420 + Math.cos(i * 2.2 + state.time * 2) * 130;
+      var sy = 214 + Math.sin(i * 2.2 + state.time * 2) * 64;
       ctx.fillStyle = 'rgba(255,209,102,0.85)';
       ctx.beginPath();
       ctx.moveTo(sx, sy - 7); ctx.lineTo(sx + 2, sy - 2); ctx.lineTo(sx + 7, sy); ctx.lineTo(sx + 2, sy + 2);
@@ -663,24 +698,29 @@ function createRenderer(canvas) {
     ctx.restore();
   }
 
-  function worthLines(state, species, lb) {
+  function worthLines(state, species, lb, style) {
     var lure = lureById(state.lureId);
     var weather = weatherById(state.weatherId);
     var w = catchWorth(species, lb, lure, weather);
     var s = lb.toFixed(1) + ' lb × $' + species.price + ' ×' + lure.value.toFixed(2) + ' lure ×' + weather.value.toFixed(2) + ' wx = $' + w.base;
     if (w.bonus > 0) s += ' + $' + w.bonus + ' ' + species.rarity.toUpperCase();
-    s += ' = $' + w.total;
+    if (style > 0) s += ' + $' + style + ' STYLE';
+    s += ' = $' + (w.total + (style || 0));
     return { text: s, worth: w };
   }
 
   function drawWorthPanel(state) {
-    var species = null, lb = 0, big = false;
-    if (state.phase === 'fight' && state.fight) { species = state.fight.species; lb = state.fight.lb; }
-    else if (state.phase === 'caught' && state.caughtFish) { species = state.caughtFish.species; lb = state.caughtFish.lb; big = true; }
-    else return;
-    var wl = worthLines(state, species, lb);
-    var pw = big ? 600 : 560, ph = big ? 92 : 76;
-    var pcx = 625;
+    var species = null, lb = 0, big = false, style = 0;
+    if (state.phase === 'fight' && state.fight) {
+      species = state.fight.species; lb = state.fight.lb;
+      style = Math.min(25, (state.fight.perfects || 0) * 5);
+    } else if (state.phase === 'caught' && state.caughtFish) {
+      species = state.caughtFish.species; lb = state.caughtFish.lb; big = true;
+      style = state.caughtFish.style || 0;
+    } else return;
+    var wl = worthLines(state, species, lb, style);
+    var pw = big ? 660 : 640, ph = big ? 92 : 76;
+    var pcx = 600;
     var px = pcx - pw / 2, py = 92;
     ctx.save();
     ctx.fillStyle = 'rgba(4,10,20,0.78)';
@@ -688,7 +728,60 @@ function createRenderer(canvas) {
     ctx.strokeStyle = species.bonus > 0 ? '#ff8ac2' : 'rgba(255,209,102,0.6)';
     ctx.lineWidth = 2; rr(ctx, px, py, pw, ph, 12); ctx.stroke();
     text(species.name.toUpperCase() + '  ★ ' + species.rarity.toUpperCase() + ' · ' + species.depth[0] + '–' + species.depth[1] + 'm · ' + species.time, pcx, py + 24, big ? 24 : 20, '#ffffff', 'center', SANS);
-    text(wl.text, pcx, py + (big ? 62 : 55), big ? 24 : 20, '#ffd166', 'center', SANS);
+    var worthSize = big ? 24 : 21;
+    ctx.font = worthSize + 'px ' + SANS;
+    while (ctx.measureText(wl.text).width > pw - 28 && worthSize > 14) {
+      worthSize -= 1;
+      ctx.font = worthSize + 'px ' + SANS;
+    }
+    text(wl.text, pcx, py + (big ? 62 : 55), worthSize, '#ffd166', 'center', SANS);
+    ctx.restore();
+  }
+
+  function drawFightCoach(state) {
+    if (state.phase !== 'fight' || !state.fight) return;
+    var f = state.fight;
+    var cx = 640, y = 596, w = 380;
+    ctx.save();
+    ctx.fillStyle = 'rgba(4,10,20,0.66)';
+    rr(ctx, cx - w / 2 - 14, y - 30, w + 28, 58, 12); ctx.fill();
+    if (f.landing) {
+      // landing sweep: needle oscillates, green centre lands it
+      text('LANDING SWEEP — TAP IN THE GREEN', cx, y - 16, 15, '#7dd87d', 'center', SANS);
+      ctx.fillStyle = '#3a1620'; rr(ctx, cx - w / 2, y, w, 16, 8); ctx.fill();
+      ctx.fillStyle = 'rgba(255,209,102,0.55)';
+      ctx.fillRect(cx - w / 2 + w * 0.28, y, w * 0.44, 16);
+      ctx.fillStyle = '#7dd87d';
+      ctx.fillRect(cx - w / 2 + w * 0.4, y, w * 0.2, 16);
+      var needle = 0.5 + Math.sin((f.landT || 0) * Math.PI * 2) * 0.5;
+      var nx = cx - w / 2 + needle * w;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.moveTo(nx, y - 4); ctx.lineTo(nx - 7, y - 14); ctx.lineTo(nx + 7, y - 14); ctx.closePath(); ctx.fill();
+      ctx.fillRect(nx - 2, y, 4, 16);
+    } else {
+      var pullLeft = (f.pullDir || 1) < 0;
+      var warn = f.surgeWarnT > 0;
+      var label = warn ? '⚠ SURGE INCOMING — RELEASE!'
+        : f.leapT > 0 ? 'IT LEAPS — TAP TO BOW!'
+        : (pullLeft ? '◀◀ FISH PULLS LEFT — STEER ▶' : 'FISH PULLS RIGHT — STEER ◀ ▶▶');
+      text(label, cx, y - 16, 16, warn ? '#ff8a7a' : '#ffd166', 'center', SANS);
+      // balance bar: marker drifts with the pull, counter-steer recentres it
+      ctx.fillStyle = '#16222f'; rr(ctx, cx - w / 2, y, w, 14, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(125,216,125,0.5)';
+      ctx.fillRect(cx - w * 0.18, y, w * 0.36, 14);
+      ctx.fillStyle = 'rgba(255,74,61,0.55)';
+      ctx.fillRect(cx - w / 2, y, w * 0.09, 14);
+      ctx.fillRect(cx + w / 2 - w * 0.09, y, w * 0.09, 14);
+      var bx = cx + clamp(f.balance || 0, -100, 100) / 100 * (w / 2 - 8);
+      ctx.fillStyle = Math.abs(f.balance || 0) > 82 ? '#ff4a3d' : '#7dd8ff';
+      ctx.beginPath(); ctx.arc(bx, y + 7, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(bx, y + 7, 9, 0, Math.PI * 2); ctx.stroke();
+      if ((f.perfects || 0) > 0) {
+        text('★ ×' + f.perfects + ' STYLE +$' + Math.min(25, f.perfects * 5),
+          cx + w / 2 + 24, y + 7, 15, '#7dd87d', 'left', SANS);
+      }
+    }
     ctx.restore();
   }
 
@@ -806,7 +899,7 @@ function createRenderer(canvas) {
     var msg = null;
     if (state.phase === 'idle') msg = 'SPACE or CLICK to cast';
     else if (state.phase === 'waiting') msg = 'wait for the bite… press only on the real dunk';
-    else if (state.phase === 'fight') msg = 'HOLD to reel · RELEASE to ease · keep tension in the green';
+    else if (state.phase === 'fight') msg = null; // drawFightCoach carries the stage prompt
     if (!msg) return;
     ctx.save();
     var w = ctx.measureText(msg).width;
@@ -885,7 +978,7 @@ function createRenderer(canvas) {
         var rowSp = speciesById(sp.table[(k * 5 + i) % sp.table.length][0]);
         ctx.save(); ctx.translate(x + 58 + k * 76, y + 42 + k * 24);
         if (k % 2) ctx.scale(-1, 1);
-        drawFishShape(ctx, rowSp, 66, state.time + k + i, false);
+        drawFishShape(ctx, rowSp, 58, state.time + k + i, false);
         ctx.restore();
       }
       ctx.fillStyle = sp.palette.glow; ctx.beginPath(); ctx.arc(x + cw - 30, y + 30, 8, 0, Math.PI * 2); ctx.fill();
@@ -926,7 +1019,7 @@ function createRenderer(canvas) {
       rr(ctx, x, y, cw, ch, 8); ctx.fill();
       ctx.save(); ctx.translate(x + cw / 2, y + 20);
       if (known) drawFishShape(ctx, sp, 84, state.time + i, false);
-      else drawFishSilhouette(ctx, 84, state.time + i, 0.8);
+      else drawFishSilhouette(ctx, 84, state.time + i, 0.85, sp);
       ctx.restore();
       text(known ? sp.name : '???', x + cw / 2, y + 42, 11, known ? '#ffffff' : 'rgba(255,255,255,0.4)', 'center', SANS);
       text(sp.rarity + ' · ' + sp.depth[0] + '–' + sp.depth[1] + 'm · ' + sp.time + ' · ' + sp.pref, x + cw / 2, y + 55, 9, 'rgba(255,255,255,0.55)', 'center', SANS);
@@ -974,8 +1067,9 @@ function createRenderer(canvas) {
     var lines = [
       'Cast into lantern-lit water. Read the bobber:',
       'a nibble is a lie, the real dunk is your cue.',
-      'Fight with the tension bar — hold to reel,',
-      'release to ease. Land it, stamp the ledger,',
+      'Fight in stages: steer against its pull,',
+      'ease the surge, bow to the leap, land the',
+      'sweep in the green. Stamp the ledger,',
       'sell the story for coins, buy better gear.',
       'Earn the quota by dusk, every day.'
     ];
@@ -984,7 +1078,7 @@ function createRenderer(canvas) {
     rr(ctx, 44, 478, 470, 96, 12); ctx.fill();
     ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 1.5; rr(ctx, 44, 478, 470, 96, 12); ctx.stroke();
     text('SPACE / CLICK — cast & set the hook', 64, 504, 19, '#ffffff', 'left', SANS);
-    text('HOLD to reel · RELEASE to ease', 64, 530, 19, '#ffffff', 'left', SANS);
+    text('HOLD reel · RELEASE ease · ←/→ steer', 64, 530, 19, '#ffffff', 'left', SANS);
     text('B shop · TAB spots · G almanac · M mute', 64, 556, 19, '#ffffff', 'left', SANS);
     var pulse = 0.75 + Math.sin(state.time * 3) * 0.25;
     ctx.globalAlpha = pulse;
@@ -1020,8 +1114,8 @@ function createRenderer(canvas) {
     text(state.caughtTotal + ' caught · ' + state.caughtLb.toFixed(1) + ' lb · bank $' + state.coins, px + 60, py + 222, 20, '#ffffff', 'left', SANS);
     text('quests ' + Object.keys(state.questDone).length + '/' + QUESTS.length + ' · badges ' + Object.keys(state.achDone).length + '/' + ACHIEVEMENTS.length + ' · species ' + Object.keys(state.seenSpecies).length + '/' + SPECIES.length, px + 60, py + 246, 16, '#b48aff', 'left', SANS);
     if (state.bestCatch) {
-      text('BEST CATCH', px + 60, py + 262, 16, 'rgba(255,255,255,0.65)', 'left', SANS);
-      text(state.bestCatch.name + ' — ' + state.bestCatch.lb.toFixed(1) + ' lb · $' + state.bestCatch.worth, px + 60, py + 292, 26, '#ff8ac2', 'left', SANS);
+      text('BEST CATCH', px + 60, py + 276, 16, 'rgba(255,255,255,0.65)', 'left', SANS);
+      text(state.bestCatch.name + ' — ' + state.bestCatch.lb.toFixed(1) + ' lb · $' + state.bestCatch.worth, px + 60, py + 304, 26, '#ff8ac2', 'left', SANS);
     }
     // mini ledger stamps row
     var todays = state.ledger.filter(function (e) { return e.day === state.day; }).slice(-5);
@@ -1088,6 +1182,7 @@ function createRenderer(canvas) {
     if (screen !== 'title') drawHud(state, pal);
     drawTension(state);
     drawWorthPanel(state);
+    drawFightCoach(state);
     drawPrompt(state);
     drawMessage(state);
     drawFloaters(state);

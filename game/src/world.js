@@ -58,7 +58,7 @@ function createGame(seed) {
     nibbleT: 0,
     biteWindow: 0.6,
     biteT: 0,
-    fight: null,              // {tension, distance, stamina, snapT, surgeT, surgeOn, leapT, leapCd, fishX, fishY, angle}
+    fight: null,              // see startFight: tension/distance/stamina + pull, surge, leap, landing stages
     caughtT: 0,
     goneT: 0,
     shadows: [],
@@ -70,6 +70,7 @@ function createGame(seed) {
     message: null,            // {text, t, color}
     events: [],
     reelHeld: false,
+    steer: 0,
     tickT: 0,
     endless: false,
     settled: false,
@@ -198,23 +199,53 @@ function spookOrReelIn(state, duringNibble) {
   ripple(state, state.bobber.x, WATER_Y + 4, 40);
 }
 
+// The fight is five readable stages, not one button:
+//  1 hook timing (bite window)   2 steer against the fish's pull (left/right)
+//  3 surge telegraph -> ease     4 leap apex -> bow (tap)
+//  5 landing sweep -> tap in the green. Perfects pay a style bonus.
+function fightDefaults(f) {
+  // tolerate hand-built fight objects (tests, screenshot staging)
+  if (f.pullDir === undefined) { f.pullDir = 1; f.pullT = 2; f.balance = 0; }
+  if (f.surgeWarnT === undefined) { f.surgeWarnT = 0; f.surgeEased = false; }
+  if (f.bowed === undefined) f.bowed = false;
+  if (f.landing === undefined) { f.landing = false; f.landT = 0; f.landCd = 0; f.landWait = 0; }
+  if (f.perfects === undefined) f.perfects = 0;
+  if (f.hookGrade === undefined) f.hookGrade = 'good';
+  return f;
+}
+
 function startFight(state) {
   var f = state.pendingFish;
   state.phase = 'fight';
   state.phaseT = 0;
-  state.fight = {
+  // hook timing grade: how much of the bite window was left
+  var frac = state.biteWindow > 0 ? clamp(state.biteT / state.biteWindow, 0, 1) : 0.5;
+  var grade = frac > 0.62 ? 'perfect' : frac > 0.3 ? 'good' : 'late';
+  state.fight = fightDefaults({
     species: f.species, lb: f.lb,
-    tension: 34, distance: 88, stamina: 100,
-    snapT: 0, surgeT: 1.2 + state.rng() * 1.5, surgeOn: 0,
-    leapT: 0, leapCd: 1.4 + state.rng(),
-    fishX: state.castX, fishY: WATER_Y + 60, angle: 0
-  };
+    tension: grade === 'perfect' ? 26 : grade === 'late' ? 44 : 34,
+    distance: 88, stamina: grade === 'perfect' ? 92 : 100,
+    snapT: 0, surgeT: 1.6 + state.rng() * 1.6, surgeOn: 0,
+    leapT: 0, leapCd: 1.6 + state.rng(),
+    fishX: state.castX, fishY: WATER_Y + 60, angle: 0,
+    pullDir: state.rng() < 0.5 ? -1 : 1, pullT: 1.8 + state.rng() * 1.4, balance: 0,
+    hookGrade: grade, perfects: grade === 'perfect' ? 1 : 0
+  });
   state.hitStopT = 0.07;
   addTrauma(state, 0.25 + f.species.strength * 0.2);
   burst(state, state.bobber.x, WATER_Y, 18, '#ffffff', 160, 90);
   ripple(state, state.bobber.x, WATER_Y + 4, 80);
-  say(state, 'HOOKED! ' + f.species.name.toUpperCase(), '#ffd166');
+  say(state, (grade === 'perfect' ? 'PERFECT HOOK! ' : 'HOOKED! ') + f.species.name.toUpperCase(),
+    grade === 'perfect' ? '#7dd87d' : '#ffd166');
+  if (grade === 'perfect') floater(state, state.bobber.x, WATER_Y - 90, 'PERFECT +$5 STYLE', '#7dd87d', 26);
   emit(state, 'hookSet');
+}
+
+function fightPerfect(state, label, x, y) {
+  var f = state.fight;
+  f.perfects += 1;
+  floater(state, x || f.fishX, y || (WATER_Y - 80), label + ' +$5 STYLE', '#7dd87d', 27);
+  emit(state, 'perfect');
 }
 
 function endFightGone(state, snapped) {
@@ -270,9 +301,11 @@ function resolveCatch(state) {
   var f = state.fight;
   var lure = lureById(state.lureId);
   var w = catchWorth(f.species, f.lb, lure, weatherById(state.weatherId));
+  var styleBonus = Math.min(25, (f.perfects || 0) * 5);
+  w = { base: w.base, bonus: w.bonus, style: styleBonus, total: w.total + styleBonus };
   var entry = {
     speciesId: f.species.id, name: f.species.name, lb: f.lb,
-    base: w.base, bonus: w.bonus, worth: w.total,
+    base: w.base, bonus: w.bonus, style: styleBonus, worth: w.total,
     spotId: state.spotId, day: state.day, stampT: 0, rare: f.species.tier >= 2, weatherId: state.weatherId, lureId: state.lureId, rarity: f.species.rarity
   };
   state.ledger.push(entry);
@@ -293,7 +326,7 @@ function resolveCatch(state) {
   state.phase = 'caught';
   state.phaseT = 0;
   state.caughtT = 1.6;
-  state.caughtFish = { species: f.species, lb: f.lb, worth: w.total, base: w.base, bonus: w.bonus };
+  state.caughtFish = { species: f.species, lb: f.lb, worth: w.total, base: w.base, bonus: w.bonus, style: styleBonus };
   state.fight = null;
   state.bobber.dunk = 0;
   state.hitStopT = 0.09;
@@ -305,36 +338,128 @@ function resolveCatch(state) {
   emit(state, 'chime');
 }
 
-function stepFight(state, dt, hold) {
-  var f = state.fight;
+function stepFight(state, dt, input) {
+  var f = fightDefaults(state.fight);
+  var hold = !!input.hold, press = !!input.press;
+  var steer = clamp(input.steer || 0, -1, 1);
+  state.steer = steer;
   var rod = rodById(state.rodId);
   var sp = f.species;
   var tired = f.stamina <= 0 ? 0.45 : 1;
   var greenLo = 40 - rod.tolerance, greenHi = 70 + rod.tolerance;
 
-  // surge cycle: the fish lunges periodically, harder when fresh
-  f.surgeT -= dt;
-  if (f.surgeT <= 0 && f.surgeOn <= 0) { f.surgeOn = 0.7 + state.rng() * 0.5; f.surgeT = 2.2 + state.rng() * 2.2; }
-  if (f.surgeOn > 0) f.surgeOn -= dt;
+  // -- stage 2: the fish pulls left or right; steer the rod against it --
+  f.pullT -= dt;
+  if (f.pullT <= 0) {
+    f.pullDir = state.rng() < 0.5 ? -1 : 1;
+    f.pullT = 1.7 + state.rng() * 1.5;
+    emit(state, 'pullShift');
+  }
+  var counter = steer !== 0 && steer === -f.pullDir;
+  var wrongWay = steer !== 0 && steer === f.pullDir;
+  // marker drifts with the pull; steering shoves it back (feather, don't pin)
+  f.balance = clamp(f.balance + (f.pullDir * 26 * sp.strength * tired
+    + steer * 52) * dt, -100, 100);
+  if (!counter && !wrongWay) f.balance -= f.balance * 0.35 * dt; // recentre slowly
+  var overbalanced = Math.abs(f.balance) > 82;
+
+  // -- stage 3: surge, telegraphed 0.55s ahead so easing is a read --
+  if (f.surgeWarnT > 0) {
+    f.surgeWarnT -= dt;
+    if (!hold && !f.surgeEased) {
+      f.surgeEased = true;
+      f.stamina = clamp(f.stamina - 8, 0, 100);
+      fightPerfect(state, 'PERFECT EASE');
+    }
+    if (f.surgeWarnT <= 0) { f.surgeOn = 0.7 + state.rng() * 0.5; }
+  } else if (f.surgeOn > 0) {
+    f.surgeOn -= dt;
+    if (f.surgeOn <= 0) { f.surgeT = 2.4 + state.rng() * 2.2; f.surgeEased = false; }
+  } else {
+    f.surgeT -= dt;
+    if (f.surgeT <= 0) { f.surgeWarnT = 0.55; emit(state, 'surgeWarn'); }
+  }
   var surging = f.surgeOn > 0;
 
+  // -- stage 4: leap apex bow (tap while airborne) --
+  f.leapCd -= dt;
+  if (f.leapCd <= 0 && f.leapT <= 0 && !f.landing) {
+    f.leapT = 0.62; f.leapCd = 2 + state.rng() * 1.8; f.bowed = false;
+    emit(state, 'leap');
+  }
+  if (f.leapT > 0) {
+    if (press && !f.bowed) {
+      f.bowed = true;
+      var lt = 1 - f.leapT / 0.62;
+      if (lt > 0.28 && lt < 0.78) {
+        f.tension = clamp(f.tension - 20, 0, 112);
+        f.stamina = clamp(f.stamina - 10, 0, 100);
+        fightPerfect(state, 'PERFECT BOW');
+      } else {
+        f.tension = clamp(f.tension - 7, 0, 112);
+        floater(state, f.fishX, WATER_Y - 80, 'BOW', '#cfe3f5', 24);
+        emit(state, 'bow');
+      }
+    }
+    f.leapT -= dt;
+  }
+
+  // -- stage 5: landing sweep once the fish is at the pier --
+  if (f.landCd > 0) f.landCd -= dt;
+  if (!f.landing && f.distance <= 16 && f.landCd <= 0) {
+    f.landing = true; f.landT = 0; f.landWait = 0;
+    say(state, 'LAND IT — TAP IN THE GREEN!', '#7dd87d');
+    emit(state, 'landing');
+  }
+  if (f.landing) {
+    f.landT += dt * (0.85 + sp.strength * 0.22);
+    f.landWait += dt;
+    f.distance = Math.max(8, f.distance);
+    if (press) {
+      var needle = 0.5 + Math.sin(f.landT * Math.PI * 2) * 0.5;
+      if (needle > 0.4 && needle < 0.6) {
+        fightPerfect(state, 'PERFECT LANDING', 420, 210);
+        resolveCatch(state);
+        return;
+      } else if (needle > 0.28 && needle < 0.72) {
+        resolveCatch(state);
+        return;
+      }
+      // whiffed the sweep: the fish surges back out, try again shortly
+      f.landing = false; f.landCd = 1.2; f.distance += 20;
+      f.tension = clamp(f.tension + 12, 0, 112);
+      say(state, 'It surged away from the net!', '#ffb3a0');
+      emit(state, 'escape');
+    } else if (f.landWait > 7) {
+      f.landing = false; f.landCd = 1.2; f.distance += 18;
+      say(state, 'Too slow — it ran back out!', '#ffb3a0');
+      emit(state, 'escape');
+    }
+  }
+
+  // -- tension / distance core --
   if (hold) {
     f.tension += (58 / rod.power) * dt;
     if (surging) f.tension += 34 * dt * sp.strength * tired;
-    var reel = 30 * rod.power * (1 - f.tension / 170);
-    f.distance -= Math.max(4, reel) * dt;
+    if (overbalanced) f.tension += 16 * dt;
+    var reel = 30 * rod.power * (1 - f.tension / 170) * (counter ? 1.18 : 1);
+    if (!f.landing) f.distance -= Math.max(4, reel) * dt;
     state.tickT -= dt;
     if (state.tickT <= 0) { state.tickT = 0.07; emit(state, 'reelTick'); }
   } else {
     f.tension -= 78 * dt;
-    if (f.tension < 26) f.distance += (6 + sp.strength * 13 * tired) * dt;  // slack line: fish runs
-    if (surging) { f.tension += 22 * dt * sp.strength * tired; f.distance += 6 * dt; }
+    if (f.tension < 26 && !f.landing) f.distance += (6 + sp.strength * 13 * tired) * dt;
+    if (surging) { f.tension += 22 * dt * sp.strength * tired; if (!f.landing) f.distance += 6 * dt; }
   }
+  if (counter) f.tension -= 7 * dt;
+  if (wrongWay) { f.tension += 11 * dt; if (!f.landing) f.distance += 3.5 * dt; }
   if (surging && f.tension > 88) emit(state, 'strain');
+  if (overbalanced && Math.sin(state.time * 14) > 0.6) emit(state, 'strain');
 
-  // stamina: drains in the green zone, recovers when eased off
-  if (f.tension >= greenLo && f.tension <= greenHi) f.stamina -= (9 + sp.strength * 7) * dt;
-  else if (f.tension < greenLo) f.stamina = Math.min(100, f.stamina + 4 * dt);
+  // stamina: drains in the green zone, faster when counter-steering
+  if (f.tension >= greenLo && f.tension <= greenHi) {
+    f.stamina -= (9 + sp.strength * 7) * (counter ? 1.5 : 1) * dt;
+  } else if (f.tension < greenLo) f.stamina = Math.min(100, f.stamina + 4 * dt);
   else f.stamina -= 3 * dt;
   f.stamina = clamp(f.stamina, 0, 100);
 
@@ -342,29 +467,27 @@ function stepFight(state, dt, hold) {
   if (f.tension >= 100) { f.snapT += dt; if (f.snapT > 0.55) { endFightGone(state, true); return; } }
   else f.snapT = Math.max(0, f.snapT - dt * 2);
 
-  // leaps: the fish breaks the surface in an arc, splashing
-  f.leapCd -= dt;
-  if (f.leapCd <= 0 && f.leapT <= 0) { f.leapT = 0.6; f.leapCd = 1.8 + state.rng() * 1.8; emit(state, 'leap'); }
-  if (f.leapT > 0) f.leapT -= dt;
-
-  // fish position: distance maps cast point -> pier side
+  // fish position: distance maps cast point -> pier side, pull bends it sideways
   var nearX = 300;
-  f.fishX = lerp(nearX + 40, state.castX, f.distance / 100);
+  f.fishX = lerp(nearX + 40, state.castX, f.distance / 100) + f.balance * 0.55;
   var depth = 46 + (f.distance / 100) * 90;
   f.fishY = WATER_Y + depth;
   if (f.leapT > 0) {
-    var lt = 1 - f.leapT / 0.6;
-    f.fishY = WATER_Y + 26 - Math.sin(lt * Math.PI) * 92;
-    f.angle = lerp(-0.7, 0.7, lt);
+    var lt2 = 1 - f.leapT / 0.62;
+    f.fishY = WATER_Y + 26 - Math.sin(lt2 * Math.PI) * 96;
+    f.angle = lerp(-0.7, 0.7, lt2);
+  } else if (f.landing) {
+    f.fishY = WATER_Y + 30 + Math.sin(state.time * 6) * 8;
+    f.angle = Math.sin(state.time * 7) * 0.3;
   } else {
-    f.angle = Math.sin(state.time * 3 + f.distance) * 0.12;
+    f.angle = Math.sin(state.time * 3 + f.distance) * 0.12 + f.balance * 0.0016;
   }
   state.bobber.x = f.fishX;
   state.bobber.y = Math.min(f.fishY + 10, WATER_Y + 8);
   state.bobber.dunk = f.leapT > 0 ? 0 : 0.6;
 
   if (f.distance >= 100) { endFightGone(state, false); return; }
-  if (f.distance <= 2) { resolveCatch(state); return; }
+  if (f.distance <= 2 && !f.landing) { resolveCatch(state); return; }
 }
 
 function stepWaiting(state, dt, press) {
@@ -487,7 +610,7 @@ function stepWorld(state, dt, input) {
     }
     case 'waiting': stepWaiting(state, wdt, press); break;
     case 'bite': stepBite(state, wdt, press); break;
-    case 'fight': stepFight(state, wdt, hold); break;
+    case 'fight': stepFight(state, wdt, { hold: hold, press: press, steer: input.steer || 0 }); break;
     case 'caught':
       state.phaseT += wdt;
       if (state.phaseT >= state.caughtT) { state.phase = 'idle'; state.phaseT = 0; state.caughtFish = null; }
@@ -570,7 +693,7 @@ function gameToText(state) {
     weather: state.weatherId, tide: state.tideId,
     questsDone: Object.keys(state.questDone).length,
     badges: Object.keys(state.achDone).length,
-    fight: f ? { species: f.species.id, lb: f.lb, tension: Math.round(f.tension), distance: Math.round(f.distance), stamina: Math.round(f.stamina) } : null,
+    fight: f ? { species: f.species.id, lb: f.lb, tension: Math.round(f.tension), distance: Math.round(f.distance), stamina: Math.round(f.stamina), pullDir: f.pullDir || 0, balance: Math.round(f.balance || 0), landing: !!f.landing, perfects: f.perfects || 0 } : null,
     pending: state.pendingFish ? state.pendingFish.species.id : null
   });
 }

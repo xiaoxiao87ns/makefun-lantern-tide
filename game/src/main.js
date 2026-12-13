@@ -162,7 +162,8 @@ function runShot(name) {
   function paint() {
     renderer.draw(state, screen);
     painted += 1;
-    if (painted < 3) requestAnimationFrame(paint);
+    // wait for the illustration atlases so captures show the real art
+    if (painted < 3 || (painted < 240 && typeof artReady === 'function' && !artReady())) requestAnimationFrame(paint);
     else window.__shotReady = true;
   }
   requestAnimationFrame(paint);
@@ -190,7 +191,7 @@ function runGame() {
     var pressForWorld = (scr === 'play' && state.view === 'play' && !state.paused) ? frameInput.press : false;
     // a click that hit nothing still counts as a cast/hook press
     while (accumulator >= STEP) {
-      stepWorld(state, STEP, { hold: frameInput.hold, press: pressForWorld });
+      stepWorld(state, STEP, { hold: frameInput.hold, press: pressForWorld, steer: frameInput.steer || 0 });
       pressForWorld = false; // edge applies once
       accumulator -= STEP;
       if (state.mode === 'settlement') { saveGame(); break; }
