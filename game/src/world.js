@@ -1,0 +1,515 @@
+// Lantern Tide — world simulation. DOM-free on purpose: the headless
+// test-drive runs these exact functions in Node, so what is tested is what
+// ships. main.js feeds {hold, press} input each fixed step and drains
+// state.events into the sound synth; render.js only reads state.
+'use strict';
+
+var VIRTUAL_W = 1280;
+var VIRTUAL_H = 720;
+var WATER_Y = 302;          // waterline in virtual pixels
+var ROD_TIP = { x: 296, y: 140 };
+var DAY_SECONDS = 300;      // one classic day: dawn to dusk
+var DAY_QUOTA = 150;        // coins to earn by dusk for a clean grade
+
+function createRng(seed) {
+  var a = seed >>> 0 || 1;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    var t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function createGame(seed) {
+  var state = {
+    rng: createRng(seed),
+    seed: seed,
+    time: 0,
+    day: 1,
+    clockT: 0.18,             // dawn soon after start
+    mode: 'title',            // title | play | settlement
+    view: 'play',             // play | shop | spots (overlays during play)
+    phase: 'idle',            // idle | flying | waiting | bite | fight | caught | gone
+    phaseT: 0,
+    spotId: 'pier',
+    rodId: 'twig',
+    lureId: 'crumb',
+    ownedRods: { twig: true },
+    ownedLures: { crumb: true },
+    coins: 120,               // banked coins spendable in the shop
+    dayCoins: 0,
+    quota: DAY_QUOTA,
+    ledger: [],
+    caughtTotal: 0,
+    caughtLb: 0,
+    seenSpecies: {},
+    bestCatch: null,          // {name, lb, worth}
+    bobber: { x: ROD_TIP.x, y: ROD_TIP.y, dunk: 0 },
+    castX: 600,
+    castFrom: { x: ROD_TIP.x, y: ROD_TIP.y },
+    pendingFish: null,        // {species, lb}
+    waitT: 0,
+    biteAt: 3,
+    nibbleAt: -1,
+    nibbleT: 0,
+    biteWindow: 0.6,
+    biteT: 0,
+    fight: null,              // {tension, distance, stamina, snapT, surgeT, surgeOn, leapT, leapCd, fishX, fishY, angle}
+    caughtT: 0,
+    goneT: 0,
+    shadows: [],
+    particles: [],
+    ripples: [],
+    floaters: [],
+    trauma: 0,
+    hitStopT: 0,
+    message: null,            // {text, t, color}
+    events: [],
+    reelHeld: false,
+    tickT: 0,
+    endless: false,
+    settled: false,
+    paused: false
+  };
+  return state;
+}
+
+function say(state, text, color) { state.message = { text: text, t: 0, color: color || '#ffffff' }; }
+function emit(state, name) { state.events.push(name); }
+
+function addTrauma(state, amt) { state.trauma = clamp(state.trauma + amt, 0, 1); }
+
+function burst(state, x, y, n, color, speed, up) {
+  for (var i = 0; i < n; i++) {
+    var a = state.rng() * Math.PI * 2;
+    var s = (0.3 + state.rng() * 0.7) * (speed || 120);
+    state.particles.push({
+      x: x, y: y,
+      vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.5 - (up || 60),
+      life: 0, maxLife: 0.4 + state.rng() * 0.5,
+      size: 1.5 + state.rng() * 2.5, color: color, grav: 320
+    });
+  }
+}
+
+function ripple(state, x, y, maxR) {
+  state.ripples.push({ x: x, y: y, t: 0, maxR: maxR || 46 });
+}
+
+function floater(state, x, y, text, color, size) {
+  state.floaters.push({ x: x, y: y, text: text, t: 0, color: color || '#ffd166', size: size || 30 });
+}
+
+function pickSpecies(state) {
+  var spot = spotById(state.spotId);
+  var lure = lureById(state.lureId);
+  var total = 0, weights = [];
+  for (var i = 0; i < spot.table.length; i++) {
+    var sp = speciesById(spot.table[i][0]);
+    var w = spot.table[i][1] * (sp.bonus > 0 ? lure.rareBias : 1);
+    weights.push(w); total += w;
+  }
+  var r = state.rng() * total;
+  var chosen = spot.table[0][0];
+  for (var j = 0; j < weights.length; j++) {
+    r -= weights[j];
+    if (r <= 0) { chosen = spot.table[j][0]; break; }
+  }
+  var species = speciesById(chosen);
+  var lb = species.minLb + Math.pow(state.rng(), 1.5) * (species.maxLb - species.minLb);
+  return { species: species, lb: Math.round(lb * 10) / 10 };
+}
+
+function spawnShadows(state) {
+  state.shadows = [];
+  var n = 3 + Math.floor(state.rng() * 3);
+  for (var i = 0; i < n; i++) {
+    state.shadows.push({
+      x: 380 + state.rng() * 620,
+      y: WATER_Y + 40 + state.rng() * 220,
+      len: 40 + state.rng() * 90,
+      speed: 12 + state.rng() * 30,
+      dir: state.rng() < 0.5 ? -1 : 1,
+      ph: state.rng() * 6.28
+    });
+  }
+}
+
+function startCast(state) {
+  var rod = rodById(state.rodId);
+  state.castFrom = { x: ROD_TIP.x, y: ROD_TIP.y };
+  state.castX = clamp(430 + rod.cast * 320 + state.rng() * 70, 460, 1020);
+  state.phase = 'flying';
+  state.phaseT = 0;
+  state.bobber.x = ROD_TIP.x; state.bobber.y = ROD_TIP.y; state.bobber.dunk = 0;
+  emit(state, 'cast');
+}
+
+function landBobber(state) {
+  var lure = lureById(state.lureId);
+  state.bobber.x = state.castX; state.bobber.y = WATER_Y + 6;
+  state.pendingFish = pickSpecies(state);
+  state.waitT = 0;
+  state.biteAt = (2.4 + state.rng() * 3.6) / lure.biteSpeed;
+  state.nibbleAt = state.biteAt * (0.3 + state.rng() * 0.25);
+  state.nibbleT = 0;
+  state.phase = 'waiting';
+  state.phaseT = 0;
+  spawnShadows(state);
+  ripple(state, state.castX, WATER_Y + 4, 60);
+  burst(state, state.castX, WATER_Y, 10, '#bfe9ff', 90, 50);
+  emit(state, 'splash');
+}
+
+function startBite(state) {
+  var rod = rodById(state.rodId);
+  state.phase = 'bite';
+  state.phaseT = 0;
+  state.biteWindow = rod.window;
+  state.biteT = rod.window;
+  state.bobber.dunk = 1;
+  ripple(state, state.bobber.x, WATER_Y + 4, 70);
+  burst(state, state.bobber.x, WATER_Y, 14, '#ffffff', 130, 80);
+  emit(state, 'bite');
+}
+
+function spookOrReelIn(state, duringNibble) {
+  state.phase = 'gone';
+  state.phaseT = 0;
+  state.goneT = 1.1;
+  state.bobber.dunk = 0;
+  if (duringNibble) { say(state, 'Spooked it!', '#ffb3a0'); emit(state, 'escape'); }
+  else { say(state, 'Reeled in empty.', '#cfe3f5'); emit(state, 'splash'); }
+  ripple(state, state.bobber.x, WATER_Y + 4, 40);
+}
+
+function startFight(state) {
+  var f = state.pendingFish;
+  state.phase = 'fight';
+  state.phaseT = 0;
+  state.fight = {
+    species: f.species, lb: f.lb,
+    tension: 34, distance: 88, stamina: 100,
+    snapT: 0, surgeT: 1.2 + state.rng() * 1.5, surgeOn: 0,
+    leapT: 0, leapCd: 1.4 + state.rng(),
+    fishX: state.castX, fishY: WATER_Y + 60, angle: 0
+  };
+  state.hitStopT = 0.07;
+  addTrauma(state, 0.25 + f.species.strength * 0.2);
+  burst(state, state.bobber.x, WATER_Y, 18, '#ffffff', 160, 90);
+  ripple(state, state.bobber.x, WATER_Y + 4, 80);
+  say(state, 'HOOKED! ' + f.species.name.toUpperCase(), '#ffd166');
+  emit(state, 'hookSet');
+}
+
+function endFightGone(state, snapped) {
+  state.phase = 'gone';
+  state.phaseT = 0;
+  state.goneT = 1.3;
+  state.bobber.dunk = 0;
+  if (snapped) { say(state, 'LINE SNAPPED!', '#ff8a7a'); emit(state, 'snap'); addTrauma(state, 0.5); }
+  else { say(state, 'It got away…', '#ffb3a0'); emit(state, 'escape'); }
+  state.fight = null;
+}
+
+function resolveCatch(state) {
+  var f = state.fight;
+  var lure = lureById(state.lureId);
+  var w = catchWorth(f.species, f.lb, lure);
+  var entry = {
+    speciesId: f.species.id, name: f.species.name, lb: f.lb,
+    base: w.base, bonus: w.bonus, worth: w.total,
+    spotId: state.spotId, day: state.day, stampT: 0, rare: w.bonus > 0
+  };
+  state.ledger.push(entry);
+  state.coins += w.total;
+  state.dayCoins += w.total;
+  state.caughtTotal += 1;
+  state.caughtLb += f.lb;
+  state.seenSpecies[f.species.id] = true;
+  if (!state.bestCatch || w.total > state.bestCatch.worth) {
+    state.bestCatch = { name: f.species.name, lb: f.lb, worth: w.total };
+  }
+  state.phase = 'caught';
+  state.phaseT = 0;
+  state.caughtT = 1.6;
+  state.caughtFish = { species: f.species, lb: f.lb, worth: w.total, base: w.base, bonus: w.bonus };
+  state.fight = null;
+  state.bobber.dunk = 0;
+  state.hitStopT = 0.09;
+  addTrauma(state, clamp(0.2 + f.species.strength * 0.25, 0, 0.7));
+  burst(state, 330, 250, 26, '#ffd166', 180, 110);
+  floater(state, 470, 190, '+$' + w.total, w.bonus > 0 ? '#ff8ac2' : '#ffd166', 40);
+  emit(state, 'stamp');
+  emit(state, 'coin');
+  emit(state, 'chime');
+}
+
+function stepFight(state, dt, hold) {
+  var f = state.fight;
+  var rod = rodById(state.rodId);
+  var sp = f.species;
+  var tired = f.stamina <= 0 ? 0.45 : 1;
+  var greenLo = 40 - rod.tolerance, greenHi = 70 + rod.tolerance;
+
+  // surge cycle: the fish lunges periodically, harder when fresh
+  f.surgeT -= dt;
+  if (f.surgeT <= 0 && f.surgeOn <= 0) { f.surgeOn = 0.7 + state.rng() * 0.5; f.surgeT = 2.2 + state.rng() * 2.2; }
+  if (f.surgeOn > 0) f.surgeOn -= dt;
+  var surging = f.surgeOn > 0;
+
+  if (hold) {
+    f.tension += (58 / rod.power) * dt;
+    if (surging) f.tension += 34 * dt * sp.strength * tired;
+    var reel = 30 * rod.power * (1 - f.tension / 170);
+    f.distance -= Math.max(4, reel) * dt;
+    state.tickT -= dt;
+    if (state.tickT <= 0) { state.tickT = 0.07; emit(state, 'reelTick'); }
+  } else {
+    f.tension -= 78 * dt;
+    if (f.tension < 26) f.distance += (6 + sp.strength * 13 * tired) * dt;  // slack line: fish runs
+    if (surging) { f.tension += 22 * dt * sp.strength * tired; f.distance += 6 * dt; }
+  }
+  if (surging && f.tension > 88) emit(state, 'strain');
+
+  // stamina: drains in the green zone, recovers when eased off
+  if (f.tension >= greenLo && f.tension <= greenHi) f.stamina -= (9 + sp.strength * 7) * dt;
+  else if (f.tension < greenLo) f.stamina = Math.min(100, f.stamina + 4 * dt);
+  else f.stamina -= 3 * dt;
+  f.stamina = clamp(f.stamina, 0, 100);
+
+  f.tension = clamp(f.tension, 0, 112);
+  if (f.tension >= 100) { f.snapT += dt; if (f.snapT > 0.55) { endFightGone(state, true); return; } }
+  else f.snapT = Math.max(0, f.snapT - dt * 2);
+
+  // leaps: the fish breaks the surface in an arc, splashing
+  f.leapCd -= dt;
+  if (f.leapCd <= 0 && f.leapT <= 0) { f.leapT = 0.6; f.leapCd = 1.8 + state.rng() * 1.8; emit(state, 'leap'); }
+  if (f.leapT > 0) f.leapT -= dt;
+
+  // fish position: distance maps cast point -> pier side
+  var nearX = 300;
+  f.fishX = lerp(nearX + 40, state.castX, f.distance / 100);
+  var depth = 46 + (f.distance / 100) * 90;
+  f.fishY = WATER_Y + depth;
+  if (f.leapT > 0) {
+    var lt = 1 - f.leapT / 0.6;
+    f.fishY = WATER_Y + 26 - Math.sin(lt * Math.PI) * 92;
+    f.angle = lerp(-0.7, 0.7, lt);
+  } else {
+    f.angle = Math.sin(state.time * 3 + f.distance) * 0.12;
+  }
+  state.bobber.x = f.fishX;
+  state.bobber.y = Math.min(f.fishY + 10, WATER_Y + 8);
+  state.bobber.dunk = f.leapT > 0 ? 0 : 0.6;
+
+  if (f.distance >= 100) { endFightGone(state, false); return; }
+  if (f.distance <= 2) { resolveCatch(state); return; }
+}
+
+function stepWaiting(state, dt, press) {
+  state.waitT += dt;
+  state.bobber.dunk = 0.5 + Math.sin(state.time * 2.4) * 0.25;
+  // nibble: a small dip that is NOT the bite. Pressing now spooks the fish.
+  if (state.nibbleAt > 0 && state.waitT >= state.nibbleAt && state.nibbleT <= 0) {
+    state.nibbleT = 0.32;
+    emit(state, 'nibble');
+    ripple(state, state.bobber.x, WATER_Y + 4, 34);
+  }
+  if (state.nibbleT > 0) state.nibbleT -= dt;
+  if (press) {
+    spookOrReelIn(state, state.nibbleT > 0);
+    return;
+  }
+  if (state.waitT >= state.biteAt) startBite(state);
+}
+
+function stepBite(state, dt, press) {
+  state.biteT -= dt;
+  state.bobber.dunk = 1;
+  if (press) { startFight(state); return; }
+  if (state.biteT <= 0) {
+    state.phase = 'gone'; state.phaseT = 0; state.goneT = 1.1; state.bobber.dunk = 0;
+    say(state, 'Too slow — it slipped away.', '#ffb3a0');
+    emit(state, 'escape');
+  }
+}
+
+function stepFx(state, dt) {
+  var i, p;
+  for (i = state.particles.length - 1; i >= 0; i--) {
+    p = state.particles[i];
+    p.life += dt;
+    if (p.life >= p.maxLife) { state.particles.splice(i, 1); continue; }
+    p.vy += p.grav * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.y > WATER_Y + 8 && p.vy > 0) { p.y = WATER_Y + 8; p.vy *= -0.3; p.vx *= 0.6; }
+  }
+  for (i = state.ripples.length - 1; i >= 0; i--) {
+    state.ripples[i].t += dt;
+    if (state.ripples[i].t > 0.9) state.ripples.splice(i, 1);
+  }
+  for (i = state.floaters.length - 1; i >= 0; i--) {
+    var fl = state.floaters[i];
+    fl.t += dt; fl.y -= 42 * dt;
+    if (fl.t > 1.6) state.floaters.splice(i, 1);
+  }
+  for (i = 0; i < state.shadows.length; i++) {
+    var s = state.shadows[i];
+    s.x += s.speed * s.dir * dt;
+    s.y += Math.sin(state.time * 0.8 + s.ph) * 6 * dt;
+    if (s.x > 1060) { s.x = 1060; s.dir = -1; }
+    if (s.x < 340) { s.x = 340; s.dir = 1; }
+  }
+  for (i = 0; i < state.ledger.length; i++) {
+    if (state.ledger[i].stampT < 1) state.ledger[i].stampT = Math.min(1, state.ledger[i].stampT + dt * 2.6);
+  }
+  if (state.message) {
+    state.message.t += dt;
+    if (state.message.t > 2.2) state.message = null;
+  }
+}
+
+function gradeFor(state) {
+  var r = state.dayCoins / Math.max(1, state.quota);
+  if (r >= 2) return 'S';
+  if (r >= 1.4) return 'A';
+  if (r >= 1) return 'B';
+  if (r >= 0.6) return 'C';
+  return 'D';
+}
+
+function openSettlement(state) {
+  state.mode = 'settlement';
+  state.settled = true;
+  state.grade = gradeFor(state);
+  emit(state, 'chime');
+}
+
+// One fixed step. input: {hold: bool, press: bool(edge)}. Events accumulate
+// in state.events for the caller (audio) to drain.
+function stepWorld(state, dt, input) {
+  input = input || {};
+  var hold = !!input.hold, press = !!input.press;
+  state.reelHeld = hold;
+
+  // hit-stop: world slows, trauma still decays on real time
+  var wdt = dt;
+  if (state.hitStopT > 0) { state.hitStopT -= dt; wdt = dt * 0.08; }
+  state.trauma = Math.max(0, state.trauma - dt * 1.5);
+
+  if (state.mode !== 'play' || state.paused) {
+    if (!state.paused) state.time += dt; // keep water/lanterns alive behind overlays
+    stepFx(state, state.paused ? 0 : dt);
+    return;
+  }
+  state.time += wdt;
+
+  // day clock runs during play (slower mid-fight so the day stays snappy),
+  // freezes in shop/spots overlays, and settlement waits for the fight to end
+  if (state.view === 'play') {
+    var clockRate = state.phase === 'fight' ? 0.35 : 1;
+    state.clockT = Math.min(1, state.clockT + (wdt * clockRate) / DAY_SECONDS);
+  }
+
+  switch (state.phase) {
+    case 'idle':
+      state.bobber.x = ROD_TIP.x + 14; state.bobber.y = ROD_TIP.y + 30; state.bobber.dunk = 0;
+      if (press && state.view === 'play') startCast(state);
+      break;
+    case 'flying': {
+      state.phaseT += wdt / 0.7;
+      var t = Math.min(1, state.phaseT);
+      state.bobber.x = lerp(state.castFrom.x, state.castX, t);
+      state.bobber.y = lerp(state.castFrom.y, WATER_Y + 6, t) - Math.sin(t * Math.PI) * 120;
+      if (t >= 1) landBobber(state);
+      break;
+    }
+    case 'waiting': stepWaiting(state, wdt, press); break;
+    case 'bite': stepBite(state, wdt, press); break;
+    case 'fight': stepFight(state, wdt, hold); break;
+    case 'caught':
+      state.phaseT += wdt;
+      if (state.phaseT >= state.caughtT) { state.phase = 'idle'; state.phaseT = 0; state.caughtFish = null; }
+      break;
+    case 'gone':
+      state.phaseT += wdt;
+      if (state.phaseT >= state.goneT) { state.phase = 'idle'; state.phaseT = 0; }
+      break;
+  }
+
+  stepFx(state, wdt);
+
+  // dusk: settle once the line is back in hand
+  if (state.clockT >= 1 && state.phase === 'idle' && state.view === 'play') openSettlement(state);
+}
+
+function nextDay(state) {
+  state.day += 1;
+  state.clockT = 0.12;
+  state.dayCoins = 0;
+  state.quota = Math.round(DAY_QUOTA * (1 + (state.day - 1) * 0.25));
+  state.settled = false;
+  state.grade = null;
+  state.mode = 'play';
+  state.view = 'play';
+  state.phase = 'idle';
+  state.phaseT = 0;
+  state.fight = null;
+  state.message = null;
+  say(state, 'Day ' + state.day + ' — quota $' + state.quota, '#ffffff');
+}
+
+function buyRod(state, id) {
+  var rod = rodById(id);
+  if (state.ownedRods[id]) { state.rodId = id; emit(state, 'ui'); return true; }
+  if (state.coins < rod.cost) { emit(state, 'denied'); say(state, 'Not enough coins for ' + rod.name, '#ffb3a0'); return false; }
+  state.coins -= rod.cost;
+  state.ownedRods[id] = true;
+  state.rodId = id;
+  emit(state, 'buy');
+  say(state, 'Equipped ' + rod.name, '#ffd166');
+  return true;
+}
+
+function buyLure(state, id) {
+  var lure = lureById(id);
+  if (state.ownedLures[id]) { state.lureId = id; emit(state, 'ui'); return true; }
+  if (state.coins < lure.cost) { emit(state, 'denied'); say(state, 'Not enough coins for ' + lure.name, '#ffb3a0'); return false; }
+  state.coins -= lure.cost;
+  state.ownedLures[id] = true;
+  state.lureId = id;
+  emit(state, 'buy');
+  say(state, 'Rigged ' + lure.name, '#ffd166');
+  return true;
+}
+
+function setSpot(state, id) {
+  state.spotId = id;
+  emit(state, 'ui');
+  var spot = spotById(id);
+  say(state, spot.name + ' — ' + spot.depth + ' m deep', '#ffffff');
+  if (state.phase === 'waiting' || state.phase === 'bite') {
+    // moving water spoils the wait; reel in and start fresh at the new spot
+    state.phase = 'idle'; state.phaseT = 0; state.bobber.dunk = 0;
+  }
+}
+
+// Deterministic snapshot for render_game_to_text / headless tests.
+function gameToText(state) {
+  var f = state.fight;
+  return JSON.stringify({
+    mode: state.mode, view: state.view, phase: state.phase,
+    day: state.day, clockT: Math.round(state.clockT * 100) / 100,
+    coins: state.coins, dayCoins: state.dayCoins, quota: state.quota,
+    spot: state.spotId, rod: state.rodId, lure: state.lureId,
+    caught: state.caughtTotal, ledgerEntries: state.ledger.length,
+    speciesSeen: Object.keys(state.seenSpecies).length,
+    fight: f ? { species: f.species.id, lb: f.lb, tension: Math.round(f.tension), distance: Math.round(f.distance), stamina: Math.round(f.stamina) } : null,
+    pending: state.pendingFish ? state.pendingFish.species.id : null
+  });
+}
