@@ -211,6 +211,7 @@ function fightDefaults(f) {
   if (f.landing === undefined) { f.landing = false; f.landT = 0; f.landCd = 0; f.landWait = 0; }
   if (f.perfects === undefined) f.perfects = 0;
   if (f.hookGrade === undefined) f.hookGrade = 'good';
+  if (f.greenHeld === undefined) f.greenHeld = 0;
   return f;
 }
 
@@ -229,7 +230,7 @@ function startFight(state) {
     leapT: 0, leapCd: 1.6 + state.rng(),
     fishX: state.castX, fishY: WATER_Y + 60, angle: 0,
     pullDir: state.rng() < 0.5 ? -1 : 1, pullT: 1.8 + state.rng() * 1.4, balance: 0,
-    hookGrade: grade, perfects: grade === 'perfect' ? 1 : 0
+    hookGrade: grade, perfects: grade === 'perfect' ? 1 : 0, greenHeld: 0
   });
   state.hitStopT = 0.07;
   addTrauma(state, 0.25 + f.species.strength * 0.2);
@@ -318,6 +319,7 @@ function resolveCatch(state) {
   if (f.species.tier >= 2) state.rareCaught += 1;
   if (f.species.tier >= 3) state.epicCaught += 1;
   if (f.species.tier >= 4) state.legendaryCaught += 1;
+  var newRecord = f.lb > state.biggestLb || !state.bestCatch || w.total > state.bestCatch.worth;
   if (f.lb > state.biggestLb) state.biggestLb = f.lb;
   checkUnlocks(state);
   if (!state.bestCatch || w.total > state.bestCatch.worth) {
@@ -326,7 +328,7 @@ function resolveCatch(state) {
   state.phase = 'caught';
   state.phaseT = 0;
   state.caughtT = 1.6;
-  state.caughtFish = { species: f.species, lb: f.lb, worth: w.total, base: w.base, bonus: w.bonus, style: styleBonus };
+  state.caughtFish = { species: f.species, lb: f.lb, worth: w.total, base: w.base, bonus: w.bonus, style: styleBonus, greenHeld: f.greenHeld || 0, newRecord: newRecord };
   state.fight = null;
   state.bobber.dunk = 0;
   state.hitStopT = 0.09;
@@ -458,6 +460,7 @@ function stepFight(state, dt, input) {
 
   // stamina: drains in the green zone, faster when counter-steering
   if (f.tension >= greenLo && f.tension <= greenHi) {
+    f.greenHeld = (f.greenHeld || 0) + dt;
     f.stamina -= (9 + sp.strength * 7) * (counter ? 1.5 : 1) * dt;
   } else if (f.tension < greenLo) f.stamina = Math.min(100, f.stamina + 4 * dt);
   else f.stamina -= 3 * dt;
@@ -693,7 +696,7 @@ function gameToText(state) {
     weather: state.weatherId, tide: state.tideId,
     questsDone: Object.keys(state.questDone).length,
     badges: Object.keys(state.achDone).length,
-    fight: f ? { species: f.species.id, lb: f.lb, tension: Math.round(f.tension), distance: Math.round(f.distance), stamina: Math.round(f.stamina), pullDir: f.pullDir || 0, balance: Math.round(f.balance || 0), landing: !!f.landing, perfects: f.perfects || 0 } : null,
+    fight: f ? { species: f.species.id, lb: f.lb, tension: Math.round(f.tension), distance: Math.round(f.distance), stamina: Math.round(f.stamina), pullDir: f.pullDir || 0, balance: Math.round(f.balance || 0), landing: !!f.landing, perfects: f.perfects || 0, greenHeld: Math.round((f.greenHeld || 0) * 10) / 10 } : null,
     pending: state.pendingFish ? state.pendingFish.species.id : null
   });
 }

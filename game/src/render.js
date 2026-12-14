@@ -535,7 +535,7 @@ function createRenderer(canvas) {
   function drawFightFish(state) {
     var f = state.fight;
     if (!f || state.phase !== 'fight') return;
-    var L = clamp(84 + Math.sqrt(f.lb) * 58, 112, 392);
+    var L = clamp(128 + Math.sqrt(f.lb) * 74, 160, 470); // hero fish: >=25% of frame width at 9 lb+
     if (f.leapT > 0) {
       // splash crown at exit point
       ctx.save();
@@ -569,16 +569,16 @@ function createRenderer(canvas) {
     if (state.phase !== 'caught' || !state.caughtFish) return;
     var cf = state.caughtFish;
     var pop = easeOutBack(clamp(state.phaseT / 0.35, 0, 1));
-    var L = clamp(92 + Math.sqrt(cf.lb) * 54, 116, 330) * pop;
+    var L = clamp(132 + Math.sqrt(cf.lb) * 72, 170, 460) * pop;
     ctx.save();
-    ctx.translate(420, 214);
+    ctx.translate(500, 252);
     ctx.rotate(-0.35 + Math.sin(state.time * 4) * 0.05);
     drawFishShape(ctx, cf.species, L, state.time, true);
     ctx.restore();
     // sparkles
     for (var i = 0; i < 5; i++) {
-      var sx = 420 + Math.cos(i * 2.2 + state.time * 2) * 130;
-      var sy = 214 + Math.sin(i * 2.2 + state.time * 2) * 64;
+      var sx = 500 + Math.cos(i * 2.2 + state.time * 2) * 130;
+      var sy = 252 + Math.sin(i * 2.2 + state.time * 2) * 64;
       ctx.fillStyle = 'rgba(255,209,102,0.85)';
       ctx.beginPath();
       ctx.moveTo(sx, sy - 7); ctx.lineTo(sx + 2, sy - 2); ctx.lineTo(sx + 7, sy); ctx.lineTo(sx + 2, sy + 2);
@@ -589,6 +589,17 @@ function createRenderer(canvas) {
 
   function drawBiteMark(state) {
     if (state.phase === 'bite') {
+      // the biter itself, huge under the bobber — the cast/bite hero moment
+      var pf = state.pendingFish;
+      if (pf) {
+        ctx.save();
+        ctx.translate(state.bobber.x, WATER_Y + 96);
+        ctx.rotate(-0.28);
+        ctx.scale(-1, 1);
+        ctx.globalAlpha = 0.95;
+        drawFishShape(ctx, pf.species, clamp(128 + Math.sqrt(pf.lb) * 74, 170, 470), state.time, true);
+        ctx.restore();
+      }
       var b = state.bobber;
       var pulse = 1 + Math.sin(state.time * 16) * 0.12;
       ctx.save();
@@ -603,7 +614,7 @@ function createRenderer(canvas) {
       ctx.beginPath();
       ctx.arc(b.x, WATER_Y + 4, 30, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
       ctx.stroke();
-      text('SET THE HOOK!', b.x, WATER_Y - 118, 26, '#ffd166', 'center', SANS);
+      text('SET THE HOOK!', b.x, WATER_Y - 118, 34, '#ffd166', 'center', SANS);
     } else if (state.phase === 'waiting' && state.nibbleT > 0) {
       text('?', state.bobber.x, WATER_Y - 44, 30, 'rgba(207,233,255,0.9)', 'center', SANS);
     }
@@ -648,53 +659,57 @@ function createRenderer(canvas) {
     ctx.restore();
     // key hints bottom-left above strip
     var aq = activeQuest(state);
-    if (aq) {
+    if (aq && state.phase !== 'fight' && state.phase !== 'caught' && state.phase !== 'bite') {
       ctx.fillStyle = 'rgba(242,231,205,0.92)'; rr(ctx, 12, 606, 330, 52, 6); ctx.fill();
       ctx.fillStyle = '#c2438f'; ctx.beginPath(); ctx.arc(28, 618, 6, 0, Math.PI * 2); ctx.fill();
       text('QUEST ' + aq.name + '  ' + Math.min(aq.goal, Math.floor(progressValue(state, aq.type))) + '/' + aq.goal + '  +$' + aq.reward, 44, 624, 15, '#5a3420', 'left', SANS);
       text(aq.desc + ' · badges ' + Object.keys(state.achDone).length + '/' + ACHIEVEMENTS.length, 44, 644, 12, '#8a6f4d', 'left', SANS);
     }
-    text('SPACE cast / reel · B shop · TAB spots · G almanac · M mute', 16, 676, 14, 'rgba(255,255,255,0.55)', 'left', SANS);
+    if (state.phase === 'fight' || state.phase === 'caught') return;
+    text('SPACE cast / reel · B shop · TAB spots · G almanac · M mute', 16, 662, 14, 'rgba(255,255,255,0.55)', 'left', SANS);
   }
 
+  // Horizontal segmented tension gauge: SLACK | GREEN | SINGING | RED.
+  // The needle and the GREEN HELD clock are the readable decision at 200px.
   function drawTension(state) {
-    if (state.phase !== 'fight' || !state.fight) return;
-    var f = state.fight;
+    var bite = state.phase === 'bite';
+    if (!bite && (state.phase !== 'fight' || !state.fight)) return;
+    var f = state.fight || { tension: 34, stamina: 100, greenHeld: 0 };
     var rod = rodById(state.rodId);
-    var x = 940, y = 120, w = 42, h = 330;
     var greenLo = 40 - rod.tolerance, greenHi = 70 + rod.tolerance;
+    var x = 250, w = 740, y = 566, h = 32;
+    function zx(v) { return x + clamp(v, 0, 100) / 100 * w; }
     ctx.save();
-    ctx.fillStyle = 'rgba(4,10,20,0.72)';
-    rr(ctx, x - 14, y - 52, w + 28, h + 118, 12); ctx.fill();
-    text('TENSION', x + w / 2, y - 34, 15, '#ffffff', 'center', SANS);
-    var ty = Math.round(f.tension);
-    var danger = f.tension > 88;
-    text(ty + '%', x + w / 2, y - 12, 26, danger ? (Math.sin(state.time * 18) > 0 ? '#ff6a4d' : '#ffd166') : '#ffffff', 'center', SANS);
-    // track
-    ctx.fillStyle = '#16222f'; rr(ctx, x, y, w, h, 8); ctx.fill();
-    function zoneY(v) { return y + h - (v / 100) * h; }
-    ctx.fillStyle = 'rgba(125,216,125,0.5)';
-    ctx.fillRect(x + 3, zoneY(greenHi), w - 6, zoneY(greenLo) - zoneY(greenHi));
-    ctx.fillStyle = 'rgba(255,209,102,0.45)';
-    ctx.fillRect(x + 3, zoneY(88), w - 6, zoneY(greenHi) - zoneY(88));
-    ctx.fillStyle = 'rgba(255,74,61,0.6)';
-    ctx.fillRect(x + 3, y + 3, w - 6, zoneY(88) - y - 3);
-    // fill level marker
-    var fy = zoneY(clamp(f.tension, 0, 100));
-    ctx.fillStyle = danger ? '#ff4a3d' : '#7dd8ff';
-    ctx.fillRect(x + 5, fy - 5, w - 10, 10);
-    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(x - 4, fy); ctx.lineTo(x + w + 4, fy); ctx.stroke();
-    // numbers (left of the bar, clear of the ledger spine)
-    text('100', x - 8, zoneY(100) + 6, 13, 'rgba(255,255,255,0.75)', 'right', SANS);
-    text('50', x - 8, zoneY(50) + 6, 13, 'rgba(255,255,255,0.75)', 'right', SANS);
-    text('0', x - 8, zoneY(0) - 4, 13, 'rgba(255,255,255,0.75)', 'right', SANS);
-    // stamina
-    var sy2 = y + h + 22;
-    text('STAMINA', x + w / 2, sy2, 12, 'rgba(255,255,255,0.75)', 'center', SANS);
-    ctx.fillStyle = 'rgba(255,255,255,0.18)'; rr(ctx, x - 6, sy2 + 12, w + 12, 9, 4); ctx.fill();
-    ctx.fillStyle = '#7dd87d'; rr(ctx, x - 6, sy2 + 12, (w + 12) * clamp(f.stamina / 100, 0, 1), 9, 4); ctx.fill();
-    text(state.reelHeld ? 'REEL…' : 'EASE…', x + w / 2, sy2 + 40, 14, state.reelHeld ? '#7dd8ff' : '#ffd166', 'center', SANS);
+    ctx.fillStyle = 'rgba(4,10,20,0.78)';
+    rr(ctx, x - 18, y - 46, w + 36, h + 92, 14); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,209,102,0.35)'; ctx.lineWidth = 1.5;
+    rr(ctx, x - 18, y - 46, w + 36, h + 92, 14); ctx.stroke();
+    var held = (f.greenHeld || 0).toFixed(1);
+    var inGreen = f.tension >= greenLo && f.tension <= greenHi;
+    text(bite ? 'TENSION READY' : 'TENSION ' + Math.round(f.tension) + '%', x, y - 22, 24, '#ffffff', 'left', SANS);
+    text('GREEN HELD ' + held + 's', x + w, y - 22, 26, inGreen ? '#7dd87d' : '#ffd166', 'right', SANS);
+    // segments
+    var segs = [[0, greenLo, '#3d6d8e', 'SLACK'], [greenLo, greenHi, '#2e9e4f', 'GREEN'],
+      [greenHi, 88, '#d9a441', 'SINGING'], [88, 100, '#d93a2b', 'RED']];
+    for (var i = 0; i < segs.length; i++) {
+      var a = zx(segs[i][0]), b = zx(segs[i][1]);
+      ctx.fillStyle = segs[i][2];
+      ctx.globalAlpha = (f.tension >= segs[i][0] && f.tension < segs[i][1]) || (i === 3 && f.tension >= 88) ? 1 : 0.45;
+      ctx.fillRect(a, y, Math.max(2, b - a - 2), h);
+      ctx.globalAlpha = 1;
+      if (b - a > 64) text(segs[i][3], (a + b) / 2, y + h / 2 + 1, 19, '#ffffff', 'center', SANS);
+    }
+    // needle
+    var nx = zx(f.tension);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.moveTo(nx, y - 8); ctx.lineTo(nx - 10, y - 22); ctx.lineTo(nx + 10, y - 22); ctx.closePath(); ctx.fill();
+    ctx.fillRect(nx - 3, y - 4, 6, h + 8);
+    ctx.strokeStyle = 'rgba(4,10,20,0.8)'; ctx.lineWidth = 2; ctx.strokeRect(nx - 3, y - 4, 6, h + 8);
+    // stamina as one slim line under the gauge
+    ctx.fillStyle = 'rgba(255,255,255,0.18)'; rr(ctx, x, y + h + 12, w, 10, 5); ctx.fill();
+    ctx.fillStyle = '#7dd87d'; rr(ctx, x, y + h + 12, w * clamp(f.stamina / 100, 0, 1), 10, 5); ctx.fill();
+    text('FISH STAMINA', x, y + h + 38, 15, 'rgba(255,255,255,0.8)', 'left', SANS);
+    text(state.reelHeld ? 'REEL…' : 'EASE…', x + w, y + h + 38, 17, state.reelHeld ? '#7dd8ff' : '#ffd166', 'right', SANS);
     ctx.restore();
   }
 
@@ -719,32 +734,49 @@ function createRenderer(canvas) {
       style = state.caughtFish.style || 0;
     } else return;
     var wl = worthLines(state, species, lb, style);
-    var pw = big ? 660 : 640, ph = big ? 92 : 76;
-    var pcx = 600;
-    var px = pcx - pw / 2, py = 92;
+    var total = wl.worth.total + style;
     ctx.save();
-    ctx.fillStyle = 'rgba(4,10,20,0.78)';
-    rr(ctx, px, py, pw, ph, 12); ctx.fill();
-    ctx.strokeStyle = species.bonus > 0 ? '#ff8ac2' : 'rgba(255,209,102,0.6)';
-    ctx.lineWidth = 2; rr(ctx, px, py, pw, ph, 12); ctx.stroke();
-    text(species.name.toUpperCase() + '  ★ ' + species.rarity.toUpperCase() + ' · ' + species.depth[0] + '–' + species.depth[1] + 'm · ' + species.time, pcx, py + 24, big ? 24 : 20, '#ffffff', 'center', SANS);
-    var worthSize = big ? 24 : 21;
-    ctx.font = worthSize + 'px ' + SANS;
-    while (ctx.measureText(wl.text).width > pw - 28 && worthSize > 14) {
-      worthSize -= 1;
-      ctx.font = worthSize + 'px ' + SANS;
+    if (big) {
+      // catch card: name, weight, NEW RECORD, money — readable at 200px
+      var pw = 700, ph = 162, px = 150, py = 386;
+      ctx.fillStyle = 'rgba(4,10,20,0.85)';
+      rr(ctx, px, py, pw, ph, 16); ctx.fill();
+      ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3; rr(ctx, px, py, pw, ph, 16); ctx.stroke();
+      text(species.name.toUpperCase() + '  ' + lb.toFixed(1) + ' LB', px + 28, py + 42, 38, '#ffffff', 'left', SANS);
+      if (state.caughtFish.newRecord) {
+        ctx.fillStyle = '#c2438f'; rr(ctx, px + pw - 232, py + 16, 204, 42, 21); ctx.fill();
+        text('NEW RECORD', px + pw - 130, py + 38, 24, '#ffffff', 'center', SANS);
+      }
+      var cfs = 23; ctx.font = '700 ' + cfs + 'px ' + SANS;
+      while (ctx.measureText(wl.text).width > pw - 210 && cfs > 15) { cfs -= 1; ctx.font = '700 ' + cfs + 'px ' + SANS; }
+      text(wl.text, px + 28, py + 86, cfs, '#ffd166', 'left', SANS);
+      text('GREEN HELD ' + (state.caughtFish.greenHeld || 0).toFixed(1) + 's  ·  STAMPED IN THE LEDGER', px + 28, py + 128, 19, '#7dd87d', 'left', SANS);
+      text('$' + total, px + pw - 28, py + 122, 52, '#ffd166', 'right', SANS);
+    } else {
+      // formula card under the hero fish, clear of the centre
+      var pw2 = 760, ph2 = 92, px2 = 260, py2 = 378;
+      ctx.fillStyle = 'rgba(4,10,20,0.82)';
+      rr(ctx, px2, py2, pw2, ph2, 14); ctx.fill();
+      ctx.strokeStyle = species.bonus > 0 ? '#ff8ac2' : 'rgba(255,209,102,0.7)';
+      ctx.lineWidth = 2.5; rr(ctx, px2, py2, pw2, ph2, 14); ctx.stroke();
+      text(species.name.toUpperCase() + '  ★ ' + species.rarity.toUpperCase() + '  ·  ' + lb.toFixed(1) + ' LB', px2 + pw2 / 2, py2 + 30, 28, '#ffffff', 'center', SANS);
+      var worthSize = 27;
+      ctx.font = '700 ' + worthSize + 'px ' + SANS;
+      while (ctx.measureText(wl.text).width > pw2 - 36 && worthSize > 16) {
+        worthSize -= 1; ctx.font = '700 ' + worthSize + 'px ' + SANS;
+      }
+      text(wl.text, px2 + pw2 / 2, py2 + 68, worthSize, '#ffd166', 'center', SANS);
     }
-    text(wl.text, pcx, py + (big ? 62 : 55), worthSize, '#ffd166', 'center', SANS);
     ctx.restore();
   }
 
   function drawFightCoach(state) {
     if (state.phase !== 'fight' || !state.fight) return;
     var f = state.fight;
-    var cx = 640, y = 596, w = 380;
+    var cx = 640, y = 506, w = 460;
     ctx.save();
-    ctx.fillStyle = 'rgba(4,10,20,0.66)';
-    rr(ctx, cx - w / 2 - 14, y - 30, w + 28, 58, 12); ctx.fill();
+    ctx.fillStyle = 'rgba(4,10,20,0.55)';
+    rr(ctx, cx - w / 2 - 14, y - 26, w + 28, 40, 12); ctx.fill();
     if (f.landing) {
       // landing sweep: needle oscillates, green centre lands it
       text('LANDING SWEEP — TAP IN THE GREEN', cx, y - 16, 15, '#7dd87d', 'center', SANS);
@@ -764,7 +796,7 @@ function createRenderer(canvas) {
       var label = warn ? '⚠ SURGE INCOMING — RELEASE!'
         : f.leapT > 0 ? 'IT LEAPS — TAP TO BOW!'
         : (pullLeft ? '◀◀ FISH PULLS LEFT — STEER ▶' : 'FISH PULLS RIGHT — STEER ◀ ▶▶');
-      text(label, cx, y - 16, 16, warn ? '#ff8a7a' : '#ffd166', 'center', SANS);
+      text(label, cx, y - 14, 17, warn ? '#ff8a7a' : '#ffd166', 'center', SANS);
       // balance bar: marker drifts with the pull, counter-steer recentres it
       ctx.fillStyle = '#16222f'; rr(ctx, cx - w / 2, y, w, 14, 7); ctx.fill();
       ctx.fillStyle = 'rgba(125,216,125,0.5)';
@@ -788,65 +820,53 @@ function createRenderer(canvas) {
   function drawLedger(state) {
     var x = 1040, y = 86, w = 228, h = 556;
     ctx.save();
-    // book shadow + cover
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     rr(ctx, x + 8, y + 10, w, h, 14); ctx.fill();
     ctx.fillStyle = '#5a3420';
     rr(ctx, x, y, w, h, 14); ctx.fill();
     ctx.fillStyle = '#3d2214';
     ctx.fillRect(x, y, 26, h);
-    // page
     ctx.fillStyle = '#f2e7cd';
     rr(ctx, x + 30, y + 12, w - 42, h - 24, 8); ctx.fill();
-    // spine bands + title
-    ctx.fillStyle = '#ffd166';
-    text('TIDE', x + 13, y + 120, 15, '#ffd166', 'center', SERIF);
-    text('LEDGER', x + 13, y + 150, 11, '#ffd166', 'center', SERIF);
-    text('~', x + 13, y + 176, 16, '#ffd166', 'center', SERIF);
-    text('TIDE LEDGER', x + 30 + (w - 42) / 2, y + 36, 20, '#5a3420', 'center', SERIF);
+    var pcx = x + 30 + (w - 42) / 2;
+    text('TIDE LEDGER', pcx, y + 40, 21, '#5a3420', 'center', SERIF);
     ctx.strokeStyle = 'rgba(90,52,32,0.5)'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(x + 44, y + 52); ctx.lineTo(x + w - 24, y + 52); ctx.stroke();
-    var entries = state.ledger.slice(-6);
-    var ey = y + 76;
-    if (entries.length === 0) {
-      text('No catches yet.', x + 30 + (w - 42) / 2, ey + 30, 16, '#8a6f4d', 'center', SERIF);
-      text('Cast, wait, set the', x + 30 + (w - 42) / 2, ey + 58, 14, '#8a6f4d', 'center', SERIF);
-      text('hook, land it here.', x + 30 + (w - 42) / 2, ey + 78, 14, '#8a6f4d', 'center', SERIF);
-      for (var li = 0; li < 5; li++) {
-        ctx.strokeStyle = 'rgba(138,111,77,0.35)';
-        ctx.beginPath(); ctx.moveTo(x + 48, ey + 116 + li * 30); ctx.lineTo(x + w - 30, ey + 116 + li * 30); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + 44, y + 58); ctx.lineTo(x + w - 24, y + 58); ctx.stroke();
+    var hero = state.phase === 'fight' || state.phase === 'caught' || state.phase === 'bite' || state.mode === 'settlement';
+    if (hero) {
+      // 5 big lines only — no text wall beside the hero fish
+      var seen = Object.keys(state.seenSpecies).length;
+      var lines = [
+        [state.caughtTotal + ' CAUGHT', 34, '#3d2c17'],
+        [state.caughtLb.toFixed(1) + ' LB', 34, '#3d2c17'],
+        ['$' + state.dayCoins + ' TODAY', 30, '#a33d7d'],
+        ['QUOTA $' + state.quota, 24, state.dayCoins >= state.quota ? '#2e7d32' : '#8a6f4d'],
+        [seen + '/' + SPECIES.length + ' SPECIES', 24, '#5a4630']
+      ];
+      for (var li = 0; li < lines.length; li++) {
+        text(lines[li][0], pcx, y + 128 + li * 82, lines[li][1], lines[li][2], 'center', SANS);
+        if (li < lines.length - 1) {
+          ctx.strokeStyle = 'rgba(138,111,77,0.35)'; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(x + 52, y + 162 + li * 82); ctx.lineTo(x + w - 32, y + 162 + li * 82); ctx.stroke();
+        }
       }
     } else {
+      var entries = state.ledger.slice(-4);
+      var ey = y + 96;
+      if (entries.length === 0) {
+        text('No catches yet.', pcx, ey + 40, 18, '#8a6f4d', 'center', SERIF);
+        text('Land one here.', pcx, ey + 74, 16, '#8a6f4d', 'center', SERIF);
+      }
       for (var i = 0; i < entries.length; i++) {
         var e = entries[i];
-        var pop = easeOutBack(e.stampT);
-        var cx2 = x + w - 52, cy2 = ey + 18;
-        // ruled line
+        text(e.name, x + 44, ey + 16, 19, e.rare ? '#a33d7d' : '#3d2c17', 'left', SERIF);
+        text(e.lb.toFixed(1) + ' lb · $' + e.worth, x + 44, ey + 46, 19, '#5a4630', 'left', SANS);
         ctx.strokeStyle = 'rgba(138,111,77,0.4)'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(x + 44, ey + 44); ctx.lineTo(x + w - 24, ey + 44); ctx.stroke();
-        text(e.name, x + 44, ey + 12, 15, e.rare ? '#a33d7d' : '#3d2c17', 'left', SERIF);
-        text(e.lb.toFixed(1) + ' lb · $' + e.worth, x + 44, ey + 32, 15, '#5a4630', 'left', SANS);
-        text(spotById(e.spotId).name, x + 44, ey + 48, 11, '#8a6f4d', 'left', SANS);
-        // stamp
-        ctx.save();
-        ctx.translate(cx2, cy2);
-        ctx.rotate(-0.22);
-        ctx.scale(pop, pop);
-        ctx.globalAlpha = clamp(e.stampT * 1.6, 0, 1);
-        ctx.strokeStyle = e.rare ? '#c2438f' : '#3f6d8e'; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.stroke();
-        text('DAY', 0, -6, 9, e.rare ? '#c2438f' : '#3f6d8e', 'center', SANS);
-        text(String(e.day), 0, 8, 15, e.rare ? '#c2438f' : '#3f6d8e', 'center', SANS);
-        ctx.restore();
-        ey += 62;
+        ctx.beginPath(); ctx.moveTo(x + 44, ey + 66); ctx.lineTo(x + w - 24, ey + 66); ctx.stroke();
+        ey += 92;
       }
+      text(state.caughtTotal + ' caught · ' + state.caughtLb.toFixed(1) + ' lb', pcx, y + h - 36, 17, '#5a3420', 'center', SANS);
     }
-    // totals on the page foot
-    var fy = y + h - 52;
-    ctx.strokeStyle = 'rgba(90,52,32,0.5)';
-    ctx.beginPath(); ctx.moveTo(x + 44, fy - 12); ctx.lineTo(x + w - 24, fy - 12); ctx.stroke();
-    text(state.caughtTotal + ' caught · ' + state.caughtLb.toFixed(1) + ' lb', x + 30 + (w - 42) / 2, fy + 8, 16, '#5a3420', 'center', SANS);
-    text(Object.keys(state.seenSpecies).length + ' / ' + SPECIES.length + ' species · quests ' + Object.keys(state.questDone).length + '/' + QUESTS.length, x + 30 + (w - 42) / 2, fy + 30, 12, '#8a6f4d', 'center', SANS);
     ctx.restore();
   }
 
@@ -886,11 +906,11 @@ function createRenderer(canvas) {
 
   function drawCountStrip(state) {
     ctx.save();
-    ctx.fillStyle = 'rgba(3,7,14,0.72)';
-    ctx.fillRect(0, VIRTUAL_H - 34, VIRTUAL_W, 34);
+    ctx.fillStyle = 'rgba(3,7,14,0.85)';
+    ctx.fillRect(0, VIRTUAL_H - 46, VIRTUAL_W, 46);
     ctx.fillStyle = '#ffd166';
-    ctx.fillRect(0, VIRTUAL_H - 34, VIRTUAL_W, 2);
-    text(SPECIES.length + ' SPECIES · ' + SPOTS.length + ' SPOTS · ' + RODS.length + ' RODS · ' + LURES.length + ' LURES · ' + QUESTS.length + ' QUESTS · ' + ACHIEVEMENTS.length + ' BADGES', VIRTUAL_W / 2, VIRTUAL_H - 17, 19, '#ffd9a0', 'center', SANS);
+    ctx.fillRect(0, VIRTUAL_H - 46, VIRTUAL_W, 3);
+    text(SPECIES.length + ' SPECIES · ' + SPOTS.length + ' SPOTS · ' + RODS.length + ' RODS · ' + LURES.length + ' LURES · ' + QUESTS.length + ' QUESTS · ' + ACHIEVEMENTS.length + ' BADGES', VIRTUAL_W / 2, VIRTUAL_H - 23, 25, '#ffd9a0', 'center', SANS);
     ctx.restore();
   }
 
@@ -1109,13 +1129,13 @@ function createRenderer(canvas) {
     text(grade, 0, 2, 64, gradeColor, 'center', SERIF);
     ctx.restore();
     text('DAY’S WORTH', px + 60, py + 116, 16, 'rgba(255,255,255,0.65)', 'left', SANS);
-    text('$' + state.dayCoins, px + 60, py + 152, 52, '#ffd166', 'left', SANS);
-    text('quota $' + state.quota + (state.dayCoins >= state.quota ? ' — met ✓' : ' — missed'), px + 60, py + 190, 20, state.dayCoins >= state.quota ? '#7dd87d' : '#ff8a7a', 'left', SANS);
-    text(state.caughtTotal + ' caught · ' + state.caughtLb.toFixed(1) + ' lb · bank $' + state.coins, px + 60, py + 222, 20, '#ffffff', 'left', SANS);
-    text('quests ' + Object.keys(state.questDone).length + '/' + QUESTS.length + ' · badges ' + Object.keys(state.achDone).length + '/' + ACHIEVEMENTS.length + ' · species ' + Object.keys(state.seenSpecies).length + '/' + SPECIES.length, px + 60, py + 246, 16, '#b48aff', 'left', SANS);
+    text('$' + state.dayCoins, px + 60, py + 158, 68, '#ffd166', 'left', SANS);
+    text('quota $' + state.quota + (state.dayCoins >= state.quota ? ' — met ✓' : ' — missed'), px + 60, py + 200, 20, state.dayCoins >= state.quota ? '#7dd87d' : '#ff8a7a', 'left', SANS);
+    text(state.caughtTotal + ' caught · ' + state.caughtLb.toFixed(1) + ' lb · bank $' + state.coins, px + 60, py + 232, 23, '#ffffff', 'left', SANS);
+    text('quests ' + Object.keys(state.questDone).length + '/' + QUESTS.length + ' · badges ' + Object.keys(state.achDone).length + '/' + ACHIEVEMENTS.length + ' · species ' + Object.keys(state.seenSpecies).length + '/' + SPECIES.length, px + 60, py + 256, 16, '#b48aff', 'left', SANS);
     if (state.bestCatch) {
       text('BEST CATCH', px + 60, py + 276, 16, 'rgba(255,255,255,0.65)', 'left', SANS);
-      text(state.bestCatch.name + ' — ' + state.bestCatch.lb.toFixed(1) + ' lb · $' + state.bestCatch.worth, px + 60, py + 304, 26, '#ff8ac2', 'left', SANS);
+      text(state.bestCatch.name + ' — ' + state.bestCatch.lb.toFixed(1) + ' lb · $' + state.bestCatch.worth, px + 60, py + 306, 30, '#ff8ac2', 'left', SANS);
     }
     // mini ledger stamps row
     var todays = state.ledger.filter(function (e) { return e.day === state.day; }).slice(-5);
