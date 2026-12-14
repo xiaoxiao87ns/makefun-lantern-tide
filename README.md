@@ -47,6 +47,6 @@ You fish from a pier under a hanging lantern. Fish shadows drift under the water
 - `game/src/shots.js` — the `?shot=` scenes behind the screenshots.
 - `game/src/main.js` — boot, fixed-step loop, `render_game_to_text` / `advanceTime` test hooks.
 - `test-drive.mjs` — headless proof: autopilot plays full days (cast → bite → fight → math, never NaN), every species is rolled at its spot and caught in a fight, snap/escape/spook/shop/settlement paths all exercised.
-- `screenshots/` — one day, one fish, one set of numbers: 1-cover (Reef Emperor leaping, tension held in the green, formula card), 2-bite (bobber dunked, the biter huge under it), 3-catch (NEW RECORD catch card, $421), 4-settlement (S-grade day-end ledger, $907).
+- `screenshots/` — one day, one fish, one set of numbers: 1-cover (Reef Emperor leaping, tension held in the green, formula card), 2-spots (8 waters atlas, depth and species per card), 3-catch (NEW RECORD catch card, $421), 4-settlement (S-grade day-end ledger, $907).
 
 Run locally with `node serve.ts`, then open http://localhost:8080. No build step, no network: the game is static files under `game/` and also plays straight from `file://`.
