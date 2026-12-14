@@ -535,7 +535,10 @@ function createRenderer(canvas) {
   function drawFightFish(state) {
     var f = state.fight;
     if (!f || state.phase !== 'fight') return;
-    var L = clamp(128 + Math.sqrt(f.lb) * 74, 160, 470); // hero fish: >=25% of frame width at 9 lb+
+    var L = clamp(150 + Math.sqrt(f.lb) * 86, 180, 530); // hero fish: ~32% of frame width at 9 lb+
+    var halo = ctx.createRadialGradient(f.fishX, f.fishY, 10, f.fishX, f.fishY, L * 0.72);
+    halo.addColorStop(0, 'rgba(255,209,102,0.28)'); halo.addColorStop(1, 'rgba(255,209,102,0)');
+    ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(f.fishX, f.fishY, L * 0.72, 0, Math.PI * 2); ctx.fill();
     if (f.leapT > 0) {
       // splash crown at exit point
       ctx.save();
@@ -569,7 +572,7 @@ function createRenderer(canvas) {
     if (state.phase !== 'caught' || !state.caughtFish) return;
     var cf = state.caughtFish;
     var pop = easeOutBack(clamp(state.phaseT / 0.35, 0, 1));
-    var L = clamp(132 + Math.sqrt(cf.lb) * 72, 170, 460) * pop;
+    var L = clamp(150 + Math.sqrt(cf.lb) * 84, 185, 520) * pop;
     ctx.save();
     ctx.translate(500, 252);
     ctx.rotate(-0.35 + Math.sin(state.time * 4) * 0.05);
@@ -597,7 +600,7 @@ function createRenderer(canvas) {
         ctx.rotate(-0.28);
         ctx.scale(-1, 1);
         ctx.globalAlpha = 0.95;
-        drawFishShape(ctx, pf.species, clamp(128 + Math.sqrt(pf.lb) * 74, 170, 470), state.time, true);
+        drawFishShape(ctx, pf.species, clamp(150 + Math.sqrt(pf.lb) * 86, 185, 530), state.time, true);
         ctx.restore();
       }
       var b = state.bobber;
@@ -677,7 +680,7 @@ function createRenderer(canvas) {
     var f = state.fight || { tension: 34, stamina: 100, greenHeld: 0 };
     var rod = rodById(state.rodId);
     var greenLo = 40 - rod.tolerance, greenHi = 70 + rod.tolerance;
-    var x = 250, w = 740, y = 566, h = 32;
+    var x = 250, w = 740, y = 552, h = 34;
     function zx(v) { return x + clamp(v, 0, 100) / 100 * w; }
     ctx.save();
     ctx.fillStyle = 'rgba(4,10,20,0.78)';
@@ -697,7 +700,7 @@ function createRenderer(canvas) {
       ctx.globalAlpha = (f.tension >= segs[i][0] && f.tension < segs[i][1]) || (i === 3 && f.tension >= 88) ? 1 : 0.45;
       ctx.fillRect(a, y, Math.max(2, b - a - 2), h);
       ctx.globalAlpha = 1;
-      if (b - a > 64) text(segs[i][3], (a + b) / 2, y + h / 2 + 1, 19, '#ffffff', 'center', SANS);
+      if (b - a > 52) { var ls = 19; ctx.font = '700 ' + ls + 'px ' + SANS; while (ctx.measureText(segs[i][3]).width > b - a - 10 && ls > 11) { ls -= 1; ctx.font = '700 ' + ls + 'px ' + SANS; } text(segs[i][3], (a + b) / 2, y + h / 2 + 1, ls, '#ffffff', 'center', SANS); }
     }
     // needle
     var nx = zx(f.tension);
@@ -747,8 +750,8 @@ function createRenderer(canvas) {
         ctx.fillStyle = '#c2438f'; rr(ctx, px + pw - 232, py + 16, 204, 42, 21); ctx.fill();
         text('NEW RECORD', px + pw - 130, py + 38, 24, '#ffffff', 'center', SANS);
       }
-      var cfs = 23; ctx.font = '700 ' + cfs + 'px ' + SANS;
-      while (ctx.measureText(wl.text).width > pw - 210 && cfs > 15) { cfs -= 1; ctx.font = '700 ' + cfs + 'px ' + SANS; }
+      var cfs = 25; ctx.font = '700 ' + cfs + 'px ' + SANS;
+      while (ctx.measureText(wl.text).width > pw - 190 && cfs > 15) { cfs -= 1; ctx.font = '700 ' + cfs + 'px ' + SANS; }
       text(wl.text, px + 28, py + 86, cfs, '#ffd166', 'left', SANS);
       text('GREEN HELD ' + (state.caughtFish.greenHeld || 0).toFixed(1) + 's  ·  STAMPED IN THE LEDGER', px + 28, py + 128, 19, '#7dd87d', 'left', SANS);
       text('$' + total, px + pw - 28, py + 122, 52, '#ffd166', 'right', SANS);
@@ -759,13 +762,14 @@ function createRenderer(canvas) {
       rr(ctx, px2, py2, pw2, ph2, 14); ctx.fill();
       ctx.strokeStyle = species.bonus > 0 ? '#ff8ac2' : 'rgba(255,209,102,0.7)';
       ctx.lineWidth = 2.5; rr(ctx, px2, py2, pw2, ph2, 14); ctx.stroke();
-      text(species.name.toUpperCase() + '  ★ ' + species.rarity.toUpperCase() + '  ·  ' + lb.toFixed(1) + ' LB', px2 + pw2 / 2, py2 + 30, 28, '#ffffff', 'center', SANS);
-      var worthSize = 27;
+      text(species.name.toUpperCase() + '  ★ ' + species.rarity.toUpperCase() + '  ·  ' + lb.toFixed(1) + ' LB', px2 + 26, py2 + 32, 30, '#ffffff', 'left', SANS);
+      text('$' + total, px2 + pw2 - 26, py2 + 40, 46, '#ffd166', 'right', SANS);
+      var worthSize = 26;
       ctx.font = '700 ' + worthSize + 'px ' + SANS;
-      while (ctx.measureText(wl.text).width > pw2 - 36 && worthSize > 16) {
+      while (ctx.measureText(wl.text).width > pw2 - 52 && worthSize > 16) {
         worthSize -= 1; ctx.font = '700 ' + worthSize + 'px ' + SANS;
       }
-      text(wl.text, px2 + pw2 / 2, py2 + 68, worthSize, '#ffd166', 'center', SANS);
+      text(wl.text, px2 + 26, py2 + 72, worthSize, '#ffd166', 'left', SANS);
     }
     ctx.restore();
   }
@@ -844,7 +848,9 @@ function createRenderer(canvas) {
         [seen + '/' + SPECIES.length + ' SPECIES', 24, '#5a4630']
       ];
       for (var li = 0; li < lines.length; li++) {
-        text(lines[li][0], pcx, y + 128 + li * 82, lines[li][1], lines[li][2], 'center', SANS);
+        var lfs = lines[li][1]; ctx.font = '700 ' + lfs + 'px ' + SANS;
+        while (ctx.measureText(lines[li][0]).width > w - 62 && lfs > 14) { lfs -= 1; ctx.font = '700 ' + lfs + 'px ' + SANS; }
+        text(lines[li][0], pcx, y + 128 + li * 82, lfs, lines[li][2], 'center', SANS);
         if (li < lines.length - 1) {
           ctx.strokeStyle = 'rgba(138,111,77,0.35)'; ctx.lineWidth = 1;
           ctx.beginPath(); ctx.moveTo(x + 52, y + 162 + li * 82); ctx.lineTo(x + w - 32, y + 162 + li * 82); ctx.stroke();
@@ -994,16 +1000,18 @@ function createRenderer(canvas) {
       var sw = ctx.createLinearGradient(0, y + 12, 0, y + 104);
       sw.addColorStop(0, sp.palette.waterTop); sw.addColorStop(1, sp.palette.waterBot);
       ctx.fillStyle = sw; rr(ctx, x + 12, y + 12, cw - 24, 92, 8); ctx.fill();
+      ctx.save(); rr(ctx, x + 12, y + 12, cw - 24, 92, 8); ctx.clip();
       for (var k = 0; k < 3; k++) {
         var rowSp = speciesById(sp.table[(k * 5 + i) % sp.table.length][0]);
         ctx.save(); ctx.translate(x + 58 + k * 76, y + 42 + k * 24);
         if (k % 2) ctx.scale(-1, 1);
-        drawFishShape(ctx, rowSp, 58, state.time + k + i, false);
+        drawFishShape(ctx, rowSp, 68, state.time + k + i, false);
         ctx.restore();
       }
+      ctx.restore();
       ctx.fillStyle = sp.palette.glow; ctx.beginPath(); ctx.arc(x + cw - 30, y + 30, 8, 0, Math.PI * 2); ctx.fill();
-      text((i + 1) + '  ' + sp.name.toUpperCase(), x + cw / 2, y + 124, 21, '#ffffff', 'center', SERIF);
-      text(sp.depth + ' m deep · ' + sp.table.length + ' species here', x + cw / 2, y + 148, 14.5, '#7dd8ff', 'center', SANS);
+      text((i + 1) + '  ' + sp.name.toUpperCase(), x + cw / 2, y + 126, 23, '#ffffff', 'center', SERIF);
+      text(sp.depth + ' m deep · ' + sp.table.length + ' species here', x + cw / 2, y + 150, 16, '#7dd8ff', 'center', SANS);
       var words = sp.desc.split(' '), line = '', lines = [];
       for (var wdi = 0; wdi < words.length; wdi++) {
         if ((line + ' ' + words[wdi]).trim().length > 30) { lines.push(line.trim()); line = words[wdi]; }
