@@ -348,6 +348,16 @@ console.log('== fight stages: steer / surge / leap / landing / style ==');
     if (!finiteState(bare)) { bareOk = false; break; }
   }
   check('bare fight object defaults safely', bareOk);
+  // GREEN HELD clock accumulates only inside the green zone
+  const gh = mkFight(99, 'bass', 3);
+  gh.fight.tension = 55; gh.fight.greenHeld = 0;
+  for (let i = 0; i < 60; i++) { gh.fight.tension = 55; stepWorld(gh, STEP, { hold: false, press: false, steer: 0 }); drain(gh); }
+  check('green held clock accumulates in green', gh.fight && gh.fight.greenHeld > 0.5);
+  // NEW RECORD flag on a record catch, carried to the catch card
+  const nr = mkFight(7, 'emperor', 9.4); nr.biggestLb = 1; nr.bestCatch = { name: 'Minnow', lb: 1, worth: 10 };
+  Object.assign(nr.fight, { tension: 55, distance: 10, stamina: 5, greenHeld: 6.8, perfects: 2, landing: true, landT: 0, landCd: 0, landWait: 0 });
+  stepWorld(nr, STEP, { hold: false, press: true, steer: 0 }); drain(nr);
+  check('new record catch flagged with green held', nr.phase === 'caught' && nr.caughtFish.newRecord === true && nr.caughtFish.greenHeld === 6.8);
 }
 
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : '\n' + failures + ' CHECK(S) FAILED');
